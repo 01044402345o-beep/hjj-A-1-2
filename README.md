@@ -164,22 +164,24 @@ API 키가 하나라도 설정되지 않은 경우, API를 호출하지 않고 �
 |---|---|---|---|
 | `--date` 형식 오류 / 미지정 | argparse | usage 출력 후 즉시 종료 | 2 |
 | API 키(`GEMINI_API_KEY`, `KAKAO_REST_API_KEY`) 미설정 | 시작 시점 | API 호출 없이 설정 안내(`format_setup_guide`) 출력 후 종료 | 1 |
-| 1차 추천(Gemini) 호출/파싱 실패 | `llm_recommend` 단계 | JSON 파싱 실패 시 프롬프트를 단순화해 **1회만 재시도**. 재시도까지 실패하면 오류 메시지 출력 후 종료 | 1 |
+| 1차 추천(Gemini) 호출 실패(네트워크/HTTP/응답구조/JSON 파싱 등 모든 실패) | `llm_recommend` 단계 | 실패 종류와 관계없이 프롬프트를 단순화해 **1회만 재시도**. 재시도까지 실패하면 오류 메시지 출력 후 종료 | 1 |
 | 맛집 검색(Kakao) 실패(인증/쿼터/서버/네트워크/파싱 오류) | `place_search` 단계 | 해당 지역만 빈 목록 처리, 오류를 기록하고 **계속 진행**. 리포트에는 `데이터 없음 (장소 검색 결과 0건)`로 표시 | - |
 | 맛집 검색 결과 0건 | `place_search` 단계 | 위와 동일하게 `데이터 없음 (장소 검색 결과 0건)`로 표시하고 계속 진행 | - |
 | 최종 리포트(Gemini) 생성 실패 | `llm_report` 단계 | 오류를 기록하고 **템플릿 기반 폴백 리포트**(`build_fallback_report`)로 대체, 계속 진행 | - |
 
-`ErrorCollector`가 수집하는 오류의 `type` 값은 다음과 같습니다.
+`ErrorCollector`가 수집하는 오류의 `type` 값 중 코드에서 실제로 `errors.add(...)`
+호출을 통해 발생하는 값은 다음과 같습니다.
 
 | type | 의미 |
 |---|---|
-| `AUTH_ERROR` | HTTP 401/403 (인증 실패, 예: 잘못된 키) |
-| `QUOTA_ERROR` | HTTP 429 (쿼터 초과) |
-| `SERVER_ERROR` | HTTP 5xx |
-| `NETWORK_ERROR` | 타임아웃 또는 네트워크 예외 |
-| `EMPTY_RESULT` | 검색 결과 0건 |
-| `PARSE_ERROR` | 응답 JSON 파싱 실패 |
-| `REPORT_ERROR` | 최종 리포트 생성 실패(빈 응답 포함) |
+| `AUTH_ERROR` | HTTP 401/403 (인증 실패, 예: 잘못된 키) — `place_search` 단계 |
+| `QUOTA_ERROR` | HTTP 429 (쿼터 초과) — `place_search` 단계 |
+| `SERVER_ERROR` | HTTP 5xx — `place_search` 단계 |
+| `HTTP_ERROR` | 401/403/429/5xx가 아닌 그 외 HTTP 오류(예: 400, 404) — `place_search` 단계 |
+| `NETWORK_ERROR` | 타임아웃 또는 네트워크 예외 — `place_search` 단계 |
+| `EMPTY_RESULT` | 검색 결과 0건 — `place_search` 단계 |
+| `PARSE_ERROR` | 두 단계에서 쓰인다. `place_search` 단계에서는 Kakao 응답이 유효한 JSON이 아니거나 예상한 구조(dict/list)가 아닐 때 발생한다. `llm_recommend` 단계에서는 이름과 달리 순수 파싱 실패만이 아니라 네트워크 오류, Gemini의 HTTP 오류, 예상과 다른 응답 구조, 실제 JSON 파싱 실패까지 **그 단계의 모든 실패**를 통칭하는 값으로 쓰인다 |
+| `REPORT_ERROR` | 최종 리포트 생성 실패(빈 응답 포함) — `llm_report` 단계 |
 
 모든 오류는 `errors` 배열(`step`/`type`/`message`)에 순서대로 누적되어
 `results/{date}_raw.json`과 리포트의 "오류 요약" 섹션에 함께 기록됩니다.
