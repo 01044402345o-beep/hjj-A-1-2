@@ -95,18 +95,28 @@ def _format_restaurants(items):
         return ["데이터 없음 (장소 검색 결과 0건)", ""]
     lines = ["| 이름 | 주소 | 카테고리 | 링크 |", "| --- | --- | --- | --- |"]
     for item in items:
-        url = f"[바로가기]({item['url']})" if item.get("url") else "-"
+        if not isinstance(item, dict):
+            continue
+        url_value = item.get("url")
+        url = f"[바로가기]({url_value})" if url_value else "-"
+        address = item.get("address") or "-"
+        category = item.get("category") or "-"
         lines.append(
-            f"| {item.get('name', '')} | {item.get('address', '') or '-'} "
-            f"| {item.get('category', '') or '-'} | {url} |"
+            f"| {item.get('name', '')} | {address} "
+            f"| {category} | {url} |"
         )
     lines.append("")
     return lines
 
 
 def build_fallback_report(date, recommendation, restaurants_by_city, errors_list):
-    """LLM 리포트 생성이 실패했을 때 쓰는 템플릿 기반 리포트."""
-    cities = recommendation.get("recommended_cities", [])
+    """LLM 리포트 생성이 실패했을 때 쓰는 템플릿 기반 리포트.
+
+    캐시 파일은 사용자가 직접 편집할 수 있는 신뢰할 수 없는 입력이므로,
+    recommendation/restaurants_by_city의 형태가 어긋나도 예외를 던지지 않는다.
+    """
+    raw_cities = recommendation.get("recommended_cities", []) if isinstance(recommendation, dict) else []
+    cities = [c for c in raw_cities if isinstance(c, dict) and c.get("city")]
     lines = [
         f"# {date} 국내 여행 추천 리포트",
         "",
@@ -114,24 +124,27 @@ def build_fallback_report(date, recommendation, restaurants_by_city, errors_list
         "",
         "## 추천 지역",
         "",
-        ", ".join(c["city"] for c in cities) or "정보 없음",
+        ", ".join(c.get("city", "") for c in cities) or "정보 없음",
         "",
         "## 지역별 상세",
         "",
     ]
 
+    if not isinstance(restaurants_by_city, dict):
+        restaurants_by_city = {}
+
     for city in cities:
-        name = city["city"]
+        name = city.get("city", "")
         lines += [
             f"### {name}",
             "",
             "**추천 이유**",
             "",
-            city.get("reason", "정보 없음"),
+            city.get("reason") or "정보 없음",
             "",
             "**날씨 요약**",
             "",
-            city.get("weather", "정보 없음"),
+            city.get("weather") or "정보 없음",
             "",
             "**행사/축제**",
             "",

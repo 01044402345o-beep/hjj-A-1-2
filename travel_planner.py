@@ -62,10 +62,17 @@ def load_cached(date, refresh, results_dir=RESULTS_DIR):
     payload = load_raw(date, results_dir)
     if not payload:
         return None
-    if not isinstance(payload.get("recommendation"), dict):
+    recommendation = payload.get("recommendation")
+    if not isinstance(recommendation, dict):
         return None
     if not isinstance(payload.get("restaurants_by_city"), dict):
         return None
+    cities = recommendation.get("recommended_cities")
+    if not isinstance(cities, list) or not cities:
+        return None
+    for city in cities:
+        if not isinstance(city, dict) or not city.get("city"):
+            return None
     return payload
 
 
@@ -78,6 +85,8 @@ def run(date, refresh, keys, results_dir=RESULTS_DIR):
         recommendation = cached["recommendation"]
         restaurants_by_city = cached["restaurants_by_city"]
         for item in cached.get("errors", []):
+            if not isinstance(item, dict):
+                continue
             errors.add(item.get("step", ""), item.get("type", ""), item.get("message", ""))
     else:
         print("[1/3] 1차 추천 생성 중(LLM)...")

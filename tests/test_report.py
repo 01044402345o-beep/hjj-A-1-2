@@ -109,6 +109,42 @@ def test_fallback_report_lists_errors():
     assert "HTTP 401" in section
 
 
+def test_fallback_report_handles_city_missing_optional_fields():
+    recommendation = {"recommended_cities": [{"city": "제주"}]}
+    md = build_fallback_report("2026-03-15", recommendation, {}, [])
+    assert "제주" in md
+    assert "정보 없음" in md
+
+
+def test_fallback_report_handles_city_absent_from_restaurants_by_city():
+    recommendation = {
+        "recommended_cities": [{"city": "제주"}, {"city": "강릉"}]
+    }
+    md = build_fallback_report(
+        "2026-03-15", recommendation, {"제주": []}, []
+    )
+    assert "강릉" in md
+    assert "데이터 없음 (장소 검색 결과 0건)" in md
+
+
+def test_fallback_report_handles_restaurant_with_none_fields():
+    recommendation = {"recommended_cities": [{"city": "제주"}]}
+    restaurants = {
+        "제주": [
+            {"name": "이름만 있음", "address": None, "category": None, "url": None}
+        ]
+    }
+    md = build_fallback_report("2026-03-15", recommendation, restaurants, [])
+    assert "이름만 있음" in md
+
+
+def test_fallback_report_skips_non_dict_restaurant_item():
+    recommendation = {"recommended_cities": [{"city": "제주"}]}
+    restaurants = {"제주": ["broken", None, 42]}
+    md = build_fallback_report("2026-03-15", recommendation, restaurants, [])
+    assert "제주" in md
+
+
 def test_report_prompt_includes_data_and_no_invention_rule():
     prompt = build_report_prompt("2026-03-15", RECOMMENDATION, RESTAURANTS, [])
     assert "2026-03-15" in prompt

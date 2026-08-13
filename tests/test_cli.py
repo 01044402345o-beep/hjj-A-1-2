@@ -1,8 +1,10 @@
 import argparse
+from unittest.mock import patch
 
 import pytest
 
-from travel_planner import build_parser, parse_date
+from travel.report import save_raw
+from travel_planner import build_parser, load_cached, parse_date, run
 
 
 def test_parse_date_accepts_valid_date():
@@ -37,10 +39,6 @@ def test_refresh_defaults_to_false():
     assert args.refresh is False
 
 
-from travel.report import save_raw
-from travel_planner import load_cached
-
-
 def test_load_cached_returns_none_when_refresh(tmp_path):
     save_raw("2026-03-15", {"recommendation": {}, "restaurants_by_city": {}}, tmp_path)
     assert load_cached("2026-03-15", refresh=True, results_dir=tmp_path) is None
@@ -60,3 +58,54 @@ def test_load_cached_returns_payload_when_present(tmp_path):
 def test_load_cached_rejects_payload_missing_recommendation(tmp_path):
     save_raw("2026-03-15", {"restaurants_by_city": {}}, tmp_path)
     assert load_cached("2026-03-15", refresh=False, results_dir=tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "recommendation",
+    [
+        {},  # recommended_cities missing entirely
+        {"recommended_cities": "제주"},  # not a list
+        {"recommended_cities": []},  # empty list
+        {"recommended_cities": ["제주"]},  # entry is not a dict
+        {"recommended_cities": [{"weather": "맑음"}]},  # entry missing "city"
+        {"recommended_cities": [{"city": ""}]},  # entry has empty "city"
+    ],
+)
+def test_load_cached_rejects_malformed_recommendation(tmp_path, recommendation):
+    payload = {
+        "recommendation": recommendation,
+        "restaurants_by_city": {},
+        "errors": [],
+    }
+    save_raw("2026-03-15", payload, tmp_path)
+    assert load_cached("2026-03-15", refresh=False, results_dir=tmp_path) is None
+
+
+def test_cached_errors_replay_skips_non_dict_entries(tmp_path):
+    payload = {
+        "recommendation": {"recommended_cities": [{"city": "제주"}]},
+        "restaurants_by_city": {"제주": []},
+        "errors": [
+            {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401"},
+            "broken entry",
+            None,
+            42,
+        ],
+    }
+    save_raw("2026-03-15", payload, tmp_path)
+    keys = {"gemini": "TEST_KEY", "kakao": "TEST_KEY"}
+
+    with patch("travel_planner.generate_report") as mock_generate, patch(
+        "travel_planner.save_report"
+    ) as mock_save_report:
+        mock_generate.return_value = "# 리포트"
+        mock_save_report.return_value = tmp_path / "2026-03-15_travel_plan.md"
+        code = run("2026-03-15", refresh=False, keys=keys, results_dir=tmp_path)
+
+    assert code == 0
+    passed_errors = mock_generate.call_args.args[4]
+    error_list = passed_errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["step"] == "place_search"
+    assert error_list[0]["type"] == "AUTH_ERROR"
+    assert error_list[0]["message"] == "HTTP 401"
