@@ -35,3 +35,28 @@ def test_refresh_defaults_to_false():
     parser = build_parser()
     args = parser.parse_args(["--date", "2026-03-15"])
     assert args.refresh is False
+
+
+from travel.report import save_raw
+from travel_planner import load_cached
+
+
+def test_load_cached_returns_none_when_refresh(tmp_path):
+    save_raw("2026-03-15", {"recommendation": {}, "restaurants_by_city": {}}, tmp_path)
+    assert load_cached("2026-03-15", refresh=True, results_dir=tmp_path) is None
+
+
+def test_load_cached_returns_payload_when_present(tmp_path):
+    payload = {
+        "recommendation": {"recommended_cities": [{"city": "제주"}]},
+        "restaurants_by_city": {"제주": []},
+        "errors": [],
+    }
+    save_raw("2026-03-15", payload, tmp_path)
+    cached = load_cached("2026-03-15", refresh=False, results_dir=tmp_path)
+    assert cached["recommendation"]["recommended_cities"][0]["city"] == "제주"
+
+
+def test_load_cached_rejects_payload_missing_recommendation(tmp_path):
+    save_raw("2026-03-15", {"restaurants_by_city": {}}, tmp_path)
+    assert load_cached("2026-03-15", refresh=False, results_dir=tmp_path) is None

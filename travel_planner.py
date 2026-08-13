@@ -5,6 +5,16 @@ import sys
 from datetime import datetime
 
 from travel.config import MissingKeyError, format_setup_guide, load_keys
+from travel.errors import ErrorCollector
+from travel.llm import LLMError, get_recommendation
+from travel.places import search_restaurants
+from travel.report import (
+    RESULTS_DIR,
+    generate_report,
+    load_raw,
+    save_raw,
+    save_report,
+)
 
 DATE_FORMAT = "%Y-%m-%d"
 
@@ -45,6 +55,88 @@ def build_parser():
     return parser
 
 
+def load_cached(date, refresh, results_dir=RESULTS_DIR):
+    """재사용 가능한 원본 JSON이 있으면 돌려준다. 없으면 None."""
+    if refresh:
+        return None
+    payload = load_raw(date, results_dir)
+    if not payload:
+        return None
+    if not isinstance(payload.get("recommendation"), dict):
+        return None
+    if not isinstance(payload.get("restaurants_by_city"), dict):
+        return None
+    return payload
+
+
+def run(date, refresh, keys, results_dir=RESULTS_DIR):
+    errors = ErrorCollector()
+
+    cached = load_cached(date, refresh, results_dir)
+    if cached:
+        print("[캐시] 저장된 원본 데이터를 재사용합니다. (--refresh 로 무시 가능)")
+        recommendation = cached["recommendation"]
+        restaurants_by_city = cached["restaurants_by_city"]
+        for item in cached.get("errors", []):
+            errors.add(item.get("step", ""), item.get("type", ""), item.get("message", ""))
+    else:
+        print("[1/3] 1차 추천 생성 중(LLM)...")
+        try:
+            recommendation = get_recommendation(keys["gemini"], date, errors)
+        except LLMError as exc:
+            print(f"[오류] 1차 추천을 생성하지 못했습니다: {exc}", file=sys.stderr)
+            return 1
+        cities = [c["city"] for c in recommendation["recommended_cities"]]
+        print(f"    - recommended_cities: {cities}")
+
+        print("[2/3] 맛집 검색 중(지도/장소 API)...")
+        restaurants_by_city = {}
+        for city in cities:
+            found = search_restaurants(keys["kakao"], city, errors)
+            restaurants_by_city[city] = found
+            if found:
+                print(f"    - {city}: 맛집 {len(found)}곳 검색 완료")
+            else:
+                print(f"    - {city}: 데이터 없음 (리포트는 계속 진행합니다)")
+
+        save_raw(
+            date,
+            {
+                "date": date,
+                "generated_at": datetime.now().isoformat(timespec="seconds"),
+                "recommendation": recommendation,
+                "restaurants_by_city": restaurants_by_city,
+                "errors": errors.to_list(),
+            },
+            results_dir,
+        )
+
+    print("[3/3] 최종 리포트 생성 중(LLM)...")
+    markdown = generate_report(
+        keys["gemini"], date, recommendation, restaurants_by_city, errors
+    )
+    report_file = save_report(date, markdown, results_dir)
+
+    # 리포트 단계에서 발생한 오류까지 원본 JSON에 반영한다
+    save_raw(
+        date,
+        {
+            "date": date,
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "recommendation": recommendation,
+            "restaurants_by_city": restaurants_by_city,
+            "errors": errors.to_list(),
+        },
+        results_dir,
+    )
+
+    print("    - 리포트 생성 완료")
+    if not errors.is_empty():
+        print(f"    - 오류 {len(errors.to_list())}건이 리포트의 오류 요약에 기록되었습니다.")
+    print(f"\n완료! {report_file} 를 확인하세요.")
+    return 0
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -56,9 +148,7 @@ def main(argv=None):
         print(format_setup_guide(exc.missing), file=sys.stderr)
         return 1
 
-    print(f"여행 날짜: {args.date}")
-    print("API 키 확인 완료 (gemini, kakao)")
-    return 0
+    return run(args.date, args.refresh, keys)
 
 
 if __name__ == "__main__":
