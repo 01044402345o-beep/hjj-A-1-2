@@ -1,0 +1,244 @@
+# 국내 여행 추천 CLI 프로그램
+
+여행 날짜를 입력하면 LLM(Gemini)이 국내 여행지를 2~3곳 추천하고, 지도/장소 API(Kakao
+Local)로 지역별 맛집을 검색한 뒤, 이 둘을 종합해 마크다운 형식의 여행 리포트를
+생성하는 커맨드라인 프로그램입니다.
+
+## 목차
+
+1. [프로그램 개요](#1-프로그램-개요)
+2. [사용 API](#2-사용-api)
+3. [설치](#3-설치)
+4. [API 키 발급](#4-api-키-발급)
+5. [키 설정](#5-키-설정)
+6. [실행 방법](#6-실행-방법)
+7. [결과물 확인](#7-결과물-확인)
+8. [에러 처리 정책](#8-에러-처리-정책)
+9. [보안 주의사항](#9-보안-주의사항)
+10. [설계 선택 근거](#10-설계-선택-근거)
+11. [테스트 실행](#11-테스트-실행)
+12. [실행 검증 상태](#12-실행-검증-상태)
+
+## 1. 프로그램 개요
+
+`travel_planner.py --date YYYY-MM-DD` 를 실행하면 다음 3단계로 동작합니다.
+
+```
+[1/3] 1차 추천 생성 (Gemini, POST)
+        │  날짜를 바탕으로 추천 지역 2~3곳 + 날씨 요약 + 행사/축제 + 추천 이유를
+        │  JSON으로 받는다.
+        ▼
+[2/3] 맛집 검색 (Kakao Local, GET)
+        │  추천된 각 지역마다 "{지역} 맛집" 키워드로 검색해 최대 5곳씩 가져온다.
+        │  실패하거나 0건이어도 중단하지 않고 다음 단계로 진행한다.
+        ▼
+[3/3] 최종 리포트 생성 (Gemini, POST)
+        │  1차 추천 + 맛집 목록 + 그동안 쌓인 오류 목록을 데이터로 넘겨
+        │  마크다운 리포트를 작성한다. 실패하면 템플릿 기반 리포트로 대체한다.
+        ▼
+   results/{date}_raw.json, results/{date}_travel_plan.md 저장
+```
+
+이 프로그램의 평가 초점은 "정상 동작"이 아니라 "일부 API가 실패하거나 결과가
+0건이어도 실행이 중단되지 않고 끝까지 리포트를 만들어내는지"입니다.
+
+## 2. 사용 API
+
+| API | 용도 | 메서드 | 인증 |
+|---|---|---|---|
+| Gemini (`gemini-2.5-flash`) | 1차 지역 추천, 최종 리포트 생성 | **POST** | 헤더 `x-goog-api-key` |
+| Kakao Local 키워드 검색 | 지역별 맛집 검색 | **GET** | 헤더 `Authorization: KakaoAK {키}` |
+
+두 API는 요청 방식이 대조적입니다.
+
+- **Gemini(POST)**: 요청 본문(body)에 JSON(`{"contents": [...]}`)을 담아 보냅니다.
+  대화형 프롬프트처럼 구조화된 데이터를 전달해야 하므로 body가 필요합니다.
+- **Kakao Local(GET)**: 검색어와 옵션(`query`, `size`)을 URL 쿼리스트링으로 붙여
+  보냅니다. 단순 조회이며 body가 없어도 요청이 완결됩니다.
+
+같은 HTTP 통신이라도 "본문에 JSON을 담아 보내는 POST"와 "쿼리스트링만으로 끝나는
+GET"의 차이를 두 실제 API를 통해 비교해 볼 수 있습니다.
+
+## 3. 설치
+
+Python 3.10 이상이 필요합니다.
+
+```bash
+pip install -r requirements.txt
+```
+
+런타임 의존성은 `requests`와 `python-dotenv` 두 가지뿐입니다.
+
+## 4. API 키 발급
+
+| 서비스 | 발급 위치 | 비고 |
+|---|---|---|
+| Gemini | https://aistudio.google.com/apikey | Google 계정으로 로그인 후 API 키 생성 |
+| Kakao Local | https://developers.kakao.com | 애플리케이션 등록 후 "REST API 키"를 사용 (JavaScript 키 아님) |
+
+## 5. 키 설정
+
+프로그램은 `GEMINI_API_KEY`와 `KAKAO_REST_API_KEY` 두 환경변수를 읽습니다. 아래
+값 `YOUR_KEY`는 예시일 뿐이며 실제 키 값은 코드나 문서, 결과물 어디에도 적지
+않습니다.
+
+### 방법 1: `.env` 파일
+
+프로젝트 루트에 `.env` 파일을 만들고 아래 내용을 채웁니다.
+
+```
+GEMINI_API_KEY=YOUR_KEY
+KAKAO_REST_API_KEY=YOUR_KEY
+```
+
+`.env`는 `.gitignore`에 포함되어 있어 커밋되지 않습니다.
+
+### 방법 2: 셸 환경변수
+
+**Windows PowerShell**
+
+```powershell
+$env:GEMINI_API_KEY="YOUR_KEY"
+$env:KAKAO_REST_API_KEY="YOUR_KEY"
+```
+
+**macOS / Linux (bash/zsh)**
+
+```bash
+export GEMINI_API_KEY="YOUR_KEY"
+export KAKAO_REST_API_KEY="YOUR_KEY"
+```
+
+이 방식은 현재 터미널 세션에만 적용됩니다.
+
+## 6. 실행 방법
+
+```bash
+python travel_planner.py --date "2026-03-15"
+```
+
+| 옵션 | 필수 | 설명 |
+|---|---|---|
+| `--date YYYY-MM-DD` | 예 | 여행 날짜. `YYYY-MM-DD` 형식이 아니면 usage 출력 후 종료 코드 2. 미지정 시에도 종료 코드 2. |
+| `--refresh` | 아니오 | 저장된 원본 JSON 캐시를 무시하고 API를 새로 호출한다. |
+
+예시 출력(정상 실행 시):
+
+```
+[1/3] 1차 추천 생성 중(LLM)...
+    - recommended_cities: ['제주', '강릉']
+[2/3] 맛집 검색 중(지도/장소 API)...
+    - 제주: 맛집 5곳 검색 완료
+    - 강릉: 데이터 없음 (리포트는 계속 진행합니다)
+[3/3] 최종 리포트 생성 중(LLM)...
+    - 리포트 생성 완료
+
+완료! results\2026-03-15_travel_plan.md 를 확인하세요.
+```
+
+API 키가 하나라도 설정되지 않은 경우, API를 호출하지 않고 즉시 키 설정 안내
+메시지를 표준 오류(stderr)에 출력한 뒤 종료 코드 1로 종료합니다.
+
+## 7. 결과물 확인
+
+실행 결과는 `results/` 디렉터리에 날짜별로 저장됩니다(이 디렉터리는
+`.gitignore`에 포함되어 커밋되지 않습니다).
+
+- **`results/{date}_raw.json`** — 원본 데이터. 다음 키를 가진 JSON 객체입니다.
+  - `date`: 요청한 날짜
+  - `generated_at`: 생성 시각(ISO 형식)
+  - `recommendation`: 1차 추천 결과(`recommended_city`, `weather`, `events`,
+    `reason`, `recommended_cities` 등)
+  - `restaurants_by_city`: 지역명을 키로 하는 맛집 배열(각 항목은
+    `name`/`address`/`category`/`url`/`x`/`y`)
+  - `errors`: 실행 중 수집된 오류 목록(`step`/`type`/`message`)
+- **`results/{date}_travel_plan.md`** — 사람이 읽는 최종 마크다운 리포트.
+  추천 지역, 지역별 상세(추천 이유/날씨/행사/맛집/1일 일정), 오류 요약 섹션을
+  포함합니다.
+
+## 8. 에러 처리 정책
+
+실행을 **중단**시키는 오류와, 기록만 남기고 **계속 진행**하는 오류를 구분합니다.
+
+| 상황 | 발생 위치 | 처리 | 종료 코드 |
+|---|---|---|---|
+| `--date` 형식 오류 / 미지정 | argparse | usage 출력 후 즉시 종료 | 2 |
+| API 키(`GEMINI_API_KEY`, `KAKAO_REST_API_KEY`) 미설정 | 시작 시점 | API 호출 없이 설정 안내(`format_setup_guide`) 출력 후 종료 | 1 |
+| 1차 추천(Gemini) 호출/파싱 실패 | `llm_recommend` 단계 | JSON 파싱 실패 시 프롬프트를 단순화해 **1회만 재시도**. 재시도까지 실패하면 오류 메시지 출력 후 종료 | 1 |
+| 맛집 검색(Kakao) 실패(인증/쿼터/서버/네트워크/파싱 오류) | `place_search` 단계 | 해당 지역만 빈 목록 처리, 오류를 기록하고 **계속 진행**. 리포트에는 `데이터 없음 (장소 검색 결과 0건)`로 표시 | - |
+| 맛집 검색 결과 0건 | `place_search` 단계 | 위와 동일하게 `데이터 없음 (장소 검색 결과 0건)`로 표시하고 계속 진행 | - |
+| 최종 리포트(Gemini) 생성 실패 | `llm_report` 단계 | 오류를 기록하고 **템플릿 기반 폴백 리포트**(`build_fallback_report`)로 대체, 계속 진행 | - |
+
+`ErrorCollector`가 수집하는 오류의 `type` 값은 다음과 같습니다.
+
+| type | 의미 |
+|---|---|
+| `AUTH_ERROR` | HTTP 401/403 (인증 실패, 예: 잘못된 키) |
+| `QUOTA_ERROR` | HTTP 429 (쿼터 초과) |
+| `SERVER_ERROR` | HTTP 5xx |
+| `NETWORK_ERROR` | 타임아웃 또는 네트워크 예외 |
+| `EMPTY_RESULT` | 검색 결과 0건 |
+| `PARSE_ERROR` | 응답 JSON 파싱 실패 |
+| `REPORT_ERROR` | 최종 리포트 생성 실패(빈 응답 포함) |
+
+모든 오류는 `errors` 배열(`step`/`type`/`message`)에 순서대로 누적되어
+`results/{date}_raw.json`과 리포트의 "오류 요약" 섹션에 함께 기록됩니다.
+
+## 9. 보안 주의사항
+
+- API 키는 코드, README, `results/` 산출물 등 어디에도 실제 값으로 적지
+  않습니다. 이유는 세 가지입니다.
+  1. **공유 사고 방지**: 결과 파일이나 코드를 다른 사람과 공유(예: 저장소 push,
+     스크린샷, 리포트 전달)했을 때 키가 함께 유출되는 것을 막습니다.
+  2. **키 교체 시 코드 수정 불필요**: 키가 환경변수/`.env`로 분리되어 있으므로
+     키를 재발급하거나 교체해도 코드를 건드릴 필요가 없습니다.
+  3. **과금/쿼터 사고 예방**: 키가 유출되면 제3자가 과금 또는 쿼터를 소진시킬 수
+     있으므로, 키를 코드에 하드코딩하지 않는 것이 사고를 예방하는 가장 기본적인
+     조치입니다.
+- `.gitignore`에 `.env`(및 `.env.local`)와 `results/`가 포함되어 있어 키와
+  실행 결과물이 실수로 커밋되지 않습니다.
+
+## 10. 설계 선택 근거
+
+- **SDK 대신 `requests` 직접 호출**: 벤더 SDK를 쓰면 HTTP 요청/응답 구조가
+  라이브러리 뒤로 숨겨집니다. 이 과제는 실제 REST 요청(헤더, 메서드, body/쿼리
+  스트링, 상태 코드)을 직접 다루는 것이 목적이므로 `requests`로 직접 호출하고
+  응답을 그대로 처리합니다.
+- **Gemini의 `responseMimeType: "application/json"` 강제 옵션 미사용**: 이
+  옵션을 켜면 Gemini가 항상 유효한 JSON만 반환하도록 강제되어, 파싱 실패와
+  재시도 로직(`extract_json` 실패 → `build_retry_prompt` 재시도)이 사실상
+  실행되지 않게 됩니다. 프롬프트만으로 JSON 출력을 유도하고 파싱 실패 가능성을
+  남겨 두어, "실패해도 복구하는" 경로가 실제로 살아 있고 테스트 가능하도록
+  의도적으로 이 옵션을 사용하지 않았습니다.
+
+## 11. 테스트 실행
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -v
+```
+
+## 12. 실행 검증 상태
+
+이 저장소에는 API 키가 설정되어 있지 않은 환경에서 아래 항목을 검증했습니다.
+
+| 시나리오 | 상태 |
+|---|---|
+| `--date` 형식 오류 (`2026/03/15`) → usage + 종료 코드 2 | 검증 완료 |
+| `--date` 미지정 → 필수 인자 오류 + 종료 코드 2 | 검증 완료 |
+| 키 미설정 상태로 실행 → 설정 안내 출력 + 종료 코드 1 | 검증 완료 |
+| 잘못된 Kakao 키로 `--refresh` 실행 → `AUTH_ERROR` 기록, 리포트는 정상 생성 | **미실행 — API 키 필요** |
+| 리포트에서 맛집 "데이터 없음" 및 오류 요약 확인 | **미실행 — API 키 필요** |
+| 키 복구 후 같은 날짜 재실행 → `[캐시]` 메시지, API 미호출 | **미실행 — API 키 필요** |
+| `--refresh` 재실행 → 캐시 무시하고 전체 재실행 | **미실행 — API 키 필요** |
+
+캐싱 동작(코드 기준): 같은 `--date`로 재실행하면 저장된 `results/{date}_raw.json`이
+유효한 형태(`recommendation`/`restaurants_by_city`가 올바른 구조)일 때 이를
+재사용하며 Gemini/Kakao API를 모두 건너뜁니다. 다만 **최종 리포트는 캐시 사용
+여부와 무관하게 항상 다시 생성**됩니다. `--refresh`를 주면 캐시 존재 여부와
+관계없이 무시하고 처음부터 다시 실행합니다. 캐시 파일이 손상되었거나(JSON 파싱
+실패) 필수 구조(`recommendation.recommended_cities` 등)를 만족하지 않으면
+캐시 미스로 처리되어 API를 새로 호출합니다.
+
+전체 자동 테스트(`pytest`)는 90개 모두 통과했으며, 결과물에 실제 키 값이나
+`AIza...`/`KakaoAK <실제키>` 형태의 문자열이 없는 것도 확인했습니다.
