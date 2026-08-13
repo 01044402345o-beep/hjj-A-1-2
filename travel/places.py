@@ -61,6 +61,14 @@ def search_restaurants(api_key, city, errors, size=5):
             "place_search", "NETWORK_ERROR", f"{type(exc).__name__} for query={query}"
         )
         return []
+    except Exception as exc:
+        # 이 모듈은 예외를 절대 밖으로 던지지 않는다. Timeout/RequestException이
+        # 아닌 예상 밖의 예외(예: 라틴-1로 인코딩할 수 없는 키로 인한
+        # UnicodeEncodeError)도 여기서 흡수해 리포트 생성이 계속되게 한다.
+        errors.add(
+            "place_search", "NETWORK_ERROR", f"{type(exc).__name__} for query={query}"
+        )
+        return []
 
     if response.status_code != 200:
         errors.add(

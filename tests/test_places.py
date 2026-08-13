@@ -234,6 +234,27 @@ def test_search_restaurants_non_dict_document_entry(mock_get):
 
 
 @patch("travel.places.requests.get")
+def test_search_restaurants_unicode_encode_error_degrades_gracefully(mock_get):
+    """A non-latin-1 key can make requests.get raise UnicodeEncodeError while
+    encoding headers. This module promises to never propagate an exception,
+    so it must degrade to [] plus a recorded NETWORK_ERROR instead of crashing
+    the run."""
+    mock_get.side_effect = UnicodeEncodeError(
+        "latin-1", "가나다", 0, 1, "ordinal not in range(256)"
+    )
+
+    errors = ErrorCollector()
+    result = search_restaurants("BAD가KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "NETWORK_ERROR"
+    assert "UnicodeEncodeError" in error_list[0]["message"]
+    assert "제주" in error_list[0]["message"]
+
+
+@patch("travel.places.requests.get")
 def test_search_restaurants_verifies_timeout_and_auth_header(mock_get):
     """Assert timeout=15 and Authorization header with KakaoAK"""
     mock_response = Mock()

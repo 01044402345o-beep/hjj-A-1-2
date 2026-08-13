@@ -3,8 +3,8 @@ from unittest.mock import patch
 
 import pytest
 
-from travel.report import save_raw
-from travel_planner import build_parser, load_cached, parse_date, run
+from travel.report import load_raw, save_raw
+from travel_planner import build_parser, dedupe_errors, load_cached, parse_date, run
 
 
 def test_parse_date_accepts_valid_date():
@@ -109,3 +109,113 @@ def test_cached_errors_replay_skips_non_dict_entries(tmp_path):
     assert error_list[0]["step"] == "place_search"
     assert error_list[0]["type"] == "AUTH_ERROR"
     assert error_list[0]["message"] == "HTTP 401"
+
+
+# --- Finding 1: cached errors must not grow across repeated cache-hit runs ---
+
+
+def test_dedupe_errors_removes_exact_duplicates_preserving_order():
+    items = [
+        {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401"},
+        {"step": "llm_report", "type": "REPORT_ERROR", "message": "boom"},
+        {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401"},
+    ]
+    result = dedupe_errors(items)
+    assert result == [
+        {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401"},
+        {"step": "llm_report", "type": "REPORT_ERROR", "message": "boom"},
+    ]
+
+
+def test_dedupe_errors_keeps_distinct_entries_sharing_step_or_type():
+    items = [
+        {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401 for A"},
+        {"step": "place_search", "type": "AUTH_ERROR", "message": "HTTP 401 for B"},
+    ]
+    assert dedupe_errors(items) == items
+
+
+def _fake_generate_report_factory(message="일시적 오류"):
+    """generate_report를 흉내내며, 호출될 때마다 같은 REPORT_ERROR를 기록한다
+    (실제 LLM 리포트 생성 단계에서 매번 같은 이유로 실패하는 상황을 흉내낸다)."""
+
+    def _fake(api_key, date, recommendation, restaurants_by_city, errors):
+        errors.add("llm_report", "REPORT_ERROR", message)
+        return "# 리포트"
+
+    return _fake
+
+
+def test_cache_hit_reruns_do_not_grow_saved_error_list(tmp_path):
+    payload = {
+        "date": "2026-03-15",
+        "generated_at": "2026-03-15T09:00:00",
+        "recommendation": {"recommended_cities": [{"city": "제주"}]},
+        "restaurants_by_city": {"제주": []},
+        "errors": [
+            {
+                "step": "place_search",
+                "type": "EMPTY_RESULT",
+                "message": "0 results for query=제주 맛집",
+            }
+        ],
+    }
+    save_raw("2026-03-15", payload, tmp_path)
+    keys = {"gemini": "TEST_KEY", "kakao": "TEST_KEY"}
+
+    with patch(
+        "travel_planner.generate_report", side_effect=_fake_generate_report_factory()
+    ), patch("travel_planner.save_report") as mock_save_report:
+        mock_save_report.return_value = tmp_path / "2026-03-15_travel_plan.md"
+        code = run("2026-03-15", refresh=False, keys=keys, results_dir=tmp_path)
+    assert code == 0
+
+    saved_after_run1 = load_raw("2026-03-15", tmp_path)
+    errors_after_run1 = saved_after_run1["errors"]
+    # 원래 있던 오류 1건은 그대로 남아 있어야 한다 (dedup이 서로 다른 오류를 지우면 안 됨)
+    assert {"step": "place_search", "type": "EMPTY_RESULT", "message": "0 results for query=제주 맛집"} in errors_after_run1
+    # 그리고 이번 실행에서 새로 생긴 오류 1건이 더해져 총 2건이어야 한다
+    assert len(errors_after_run1) == 2
+
+    with patch(
+        "travel_planner.generate_report", side_effect=_fake_generate_report_factory()
+    ), patch("travel_planner.save_report") as mock_save_report:
+        mock_save_report.return_value = tmp_path / "2026-03-15_travel_plan.md"
+        code = run("2026-03-15", refresh=False, keys=keys, results_dir=tmp_path)
+    assert code == 0
+
+    saved_after_run2 = load_raw("2026-03-15", tmp_path)
+    errors_after_run2 = saved_after_run2["errors"]
+
+    # 재실행해도 오류 목록이 늘어나지 않아야 한다 (핵심 회귀 방지 지점)
+    assert len(errors_after_run2) == len(errors_after_run1) == 2
+
+    # 중복 항목이 없어야 한다
+    seen = set()
+    for item in errors_after_run2:
+        key = (item["step"], item["type"], item["message"])
+        assert key not in seen
+        seen.add(key)
+
+
+def test_cache_hit_rerun_preserves_original_generated_at(tmp_path):
+    payload = {
+        "date": "2026-03-15",
+        "generated_at": "2020-01-01T00:00:00",
+        "recommendation": {"recommended_cities": [{"city": "제주"}]},
+        "restaurants_by_city": {"제주": []},
+        "errors": [],
+    }
+    save_raw("2026-03-15", payload, tmp_path)
+    keys = {"gemini": "TEST_KEY", "kakao": "TEST_KEY"}
+
+    with patch("travel_planner.generate_report") as mock_generate, patch(
+        "travel_planner.save_report"
+    ) as mock_save_report:
+        mock_generate.return_value = "# 리포트"
+        mock_save_report.return_value = tmp_path / "2026-03-15_travel_plan.md"
+        code = run("2026-03-15", refresh=False, keys=keys, results_dir=tmp_path)
+    assert code == 0
+
+    saved = load_raw("2026-03-15", tmp_path)
+    assert saved["generated_at"] == "2020-01-01T00:00:00"

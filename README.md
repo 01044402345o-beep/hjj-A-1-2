@@ -146,7 +146,9 @@ API 키가 하나라도 설정되지 않은 경우, API를 호출하지 않고 �
 
 - **`results/{date}_raw.json`** — 원본 데이터. 다음 키를 가진 JSON 객체입니다.
   - `date`: 요청한 날짜
-  - `generated_at`: 생성 시각(ISO 형식)
+  - `generated_at`: 생성 시각(ISO 형식). 캐시를 재사용하는 실행에서는 데이터를
+    처음 가져온 시각이 그대로 유지되며, API를 다시 호출한 시각으로
+    덮어쓰지 않습니다.
   - `recommendation`: 1차 추천 결과(`recommended_city`, `weather`, `events`,
     `reason`, `recommended_cities` 등)
   - `restaurants_by_city`: 지역명을 키로 하는 맛집 배열(각 항목은
@@ -185,6 +187,11 @@ API 키가 하나라도 설정되지 않은 경우, API를 호출하지 않고 �
 
 모든 오류는 `errors` 배열(`step`/`type`/`message`)에 순서대로 누적되어
 `results/{date}_raw.json`과 리포트의 "오류 요약" 섹션에 함께 기록됩니다.
+캐시를 재사용하는 실행에서는 캐시에 저장돼 있던 오류가 다시 재생된 뒤 이번
+실행에서 새로 발생한 오류와 합쳐지는데, `results/{date}_raw.json`에 저장하기
+직전 `step`/`type`/`message`가 완전히 같은 항목은 중복 제거합니다. 그래서
+같은 `--date`를 여러 번 캐시 재사용으로 재실행해도 오류 목록이 매번 늘어나지
+않습니다(서로 다른 오류는 몇 건이 겹치더라도 모두 남습니다).
 
 ## 9. 보안 주의사항
 
@@ -242,5 +249,5 @@ python -m pytest tests/ -v
 실패) 필수 구조(`recommendation.recommended_cities` 등)를 만족하지 않으면
 캐시 미스로 처리되어 API를 새로 호출합니다.
 
-전체 자동 테스트(`pytest`)는 90개 모두 통과했으며, 결과물에 실제 키 값이나
+전체 자동 테스트(`pytest`)는 114개 모두 통과했으며, 결과물에 실제 키 값이나
 `AIza...`/`KakaoAK <실제키>` 형태의 문자열이 없는 것도 확인했습니다.

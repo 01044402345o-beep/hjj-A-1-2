@@ -1,6 +1,18 @@
-import pytest
+from unittest.mock import Mock, patch
 
-from travel.llm import build_recommend_prompt, extract_json, normalize_recommendation
+import pytest
+import requests
+
+from travel.errors import ErrorCollector
+from travel.llm import (
+    GEMINI_URL,
+    LLMError,
+    build_recommend_prompt,
+    call_gemini,
+    extract_json,
+    get_recommendation,
+    normalize_recommendation,
+)
 
 VALID = {
     "recommended_cities": [
@@ -95,3 +107,150 @@ def test_recommend_prompt_contains_date_and_schema_keys():
     assert "2026-03-15" in prompt
     assert "recommended_cities" in prompt
     assert "JSON" in prompt
+
+
+# --- call_gemini ---------------------------------------------------------
+
+
+def _mock_gemini_response(text):
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {
+        "candidates": [{"content": {"parts": [{"text": text}]}}]
+    }
+    return response
+
+
+@patch("travel.llm.requests.post")
+def test_call_gemini_success_extracts_text(mock_post):
+    mock_post.return_value = _mock_gemini_response("hello world")
+
+    result = call_gemini("TEST_KEY", "some prompt")
+
+    assert result == "hello world"
+    mock_post.assert_called_once()
+    call_args = mock_post.call_args
+    assert call_args.args[0] == GEMINI_URL
+    assert call_args.kwargs["headers"]["x-goog-api-key"] == "TEST_KEY"
+    assert call_args.kwargs["timeout"] == 15
+    assert call_args.kwargs["json"] == {
+        "contents": [{"parts": [{"text": "some prompt"}]}]
+    }
+
+
+@patch("travel.llm.requests.post")
+def test_call_gemini_body_omits_response_mime_type(mock_post):
+    mock_post.return_value = _mock_gemini_response("hello")
+
+    call_gemini("TEST_KEY", "some prompt")
+
+    body = mock_post.call_args.kwargs["json"]
+    assert "responseMimeType" not in body
+    assert "generationConfig" not in body
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+@patch("travel.llm.requests.post")
+def test_call_gemini_non_200_raises_llm_error_with_status(mock_post, status):
+    response = Mock()
+    response.status_code = status
+    response.text = "error body"
+    mock_post.return_value = response
+
+    with pytest.raises(LLMError) as exc_info:
+        call_gemini("SECRET_KEY_VALUE", "prompt")
+
+    message = str(exc_info.value)
+    assert str(status) in message
+    assert "SECRET_KEY_VALUE" not in message
+
+
+@patch("travel.llm.requests.post")
+def test_call_gemini_timeout_raises_llm_error(mock_post):
+    mock_post.side_effect = requests.exceptions.Timeout()
+
+    with pytest.raises(LLMError):
+        call_gemini("TEST_KEY", "prompt")
+
+
+@patch("travel.llm.requests.post")
+def test_call_gemini_request_exception_raises_llm_error(mock_post):
+    mock_post.side_effect = requests.exceptions.RequestException("boom")
+
+    with pytest.raises(LLMError):
+        call_gemini("TEST_KEY", "prompt")
+
+
+@patch("travel.llm.requests.post")
+def test_call_gemini_missing_text_path_raises_llm_error_not_keyerror(mock_post):
+    response = Mock()
+    response.status_code = 200
+    response.json.return_value = {"candidates": []}
+    mock_post.return_value = response
+
+    with pytest.raises(LLMError):
+        call_gemini("TEST_KEY", "prompt")
+
+
+# --- get_recommendation ---------------------------------------------------
+
+VALID_JSON_TEXT = '{"recommended_cities": [{"city": "제주", "weather": "맑음", "events": [], "reason": "좋음"}]}'
+
+
+@patch("travel.llm.call_gemini")
+def test_get_recommendation_succeeds_on_first_try_no_retry(mock_call):
+    mock_call.return_value = VALID_JSON_TEXT
+    errors = ErrorCollector()
+
+    result = get_recommendation("TEST_KEY", "2026-03-15", errors)
+
+    assert result["recommended_city"] == "제주"
+    assert mock_call.call_count == 1
+    assert errors.is_empty()
+
+
+@patch("travel.llm.call_gemini")
+def test_get_recommendation_retries_once_then_succeeds(mock_call):
+    mock_call.side_effect = ["이건 JSON이 아닙니다", VALID_JSON_TEXT]
+    errors = ErrorCollector()
+
+    result = get_recommendation("TEST_KEY", "2026-03-15", errors)
+
+    assert result["recommended_city"] == "제주"
+    assert mock_call.call_count == 2
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "PARSE_ERROR"
+
+
+@patch("travel.llm.call_gemini")
+def test_get_recommendation_both_attempts_fail_raises_after_exactly_two_calls(mock_call):
+    mock_call.side_effect = ["garbage one", "garbage two"]
+    errors = ErrorCollector()
+
+    with pytest.raises(LLMError):
+        get_recommendation("TEST_KEY", "2026-03-15", errors)
+
+    assert mock_call.call_count == 2
+
+
+@patch("travel.llm.call_gemini")
+def test_get_recommendation_network_failure_on_first_call_consumes_single_retry(mock_call):
+    mock_call.side_effect = [LLMError("네트워크 오류: ConnectionError"), VALID_JSON_TEXT]
+    errors = ErrorCollector()
+
+    result = get_recommendation("TEST_KEY", "2026-03-15", errors)
+
+    assert result["recommended_city"] == "제주"
+    assert mock_call.call_count == 2
+
+
+@patch("travel.llm.call_gemini")
+def test_get_recommendation_network_failure_both_calls_raises_after_two_calls(mock_call):
+    mock_call.side_effect = [LLMError("타임아웃"), LLMError("타임아웃")]
+    errors = ErrorCollector()
+
+    with pytest.raises(LLMError):
+        get_recommendation("TEST_KEY", "2026-03-15", errors)
+
+    assert mock_call.call_count == 2

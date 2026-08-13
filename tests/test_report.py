@@ -12,6 +12,7 @@ from travel.report import (
     report_path,
     save_raw,
     save_report,
+    strip_outer_fence,
 )
 
 RECOMMENDATION = {
@@ -244,6 +245,48 @@ def test_generate_report_non_string_return_treated_as_empty(mock_call):
     error_list = errors.to_list()
     assert len(error_list) == 1
     assert error_list[0]["message"] == "빈 응답"
+
+
+# --- strip_outer_fence ----------------------------------------------------
+
+
+def test_strip_outer_fence_removes_markdown_fence():
+    text = "```markdown\n# 제목\n\n본문입니다.\n```"
+    assert strip_outer_fence(text) == "# 제목\n\n본문입니다."
+
+
+def test_strip_outer_fence_removes_bare_fence():
+    text = "```\n# 제목\n\n본문입니다.\n```"
+    assert strip_outer_fence(text) == "# 제목\n\n본문입니다."
+
+
+def test_strip_outer_fence_removes_md_fence():
+    text = "```md\n# 제목\n\n본문입니다.\n```"
+    assert strip_outer_fence(text) == "# 제목\n\n본문입니다."
+
+
+def test_strip_outer_fence_leaves_unwrapped_text_unchanged():
+    text = "# 제목\n\n본문입니다."
+    assert strip_outer_fence(text) == text
+
+
+def test_strip_outer_fence_preserves_inner_code_block():
+    text = (
+        "# 제목\n\n예시:\n\n```python\nprint('hello')\n```\n\n이후 설명."
+    )
+    assert strip_outer_fence(text) == text
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_strips_outer_code_fence(mock_call):
+    mock_call.return_value = "```markdown\n# 리포트\n\n좋습니다.\n```"
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert result == "# 리포트\n\n좋습니다."
+    assert not result.startswith("```")
+    assert not result.endswith("```")
 
 
 @patch("travel.report.call_gemini")

@@ -38,6 +38,12 @@ def test_setup_guide_mentions_missing_names_and_dotenv():
 
 
 def test_setup_guide_does_not_contain_key_values():
-    # 안내문은 키 이름만 다루며 값을 절대 포함하지 않는다
+    # 안내문은 키 이름만 다루며 값을 절대 포함하지 않는다.
+    # 실제 값이 주입된 환경에서 만들어져도 그 값이 안내문에 새어 나오지
+    # 않는지까지 확인한다(단순히 "YOUR_KEY"가 있는지만 보면 값이 실제로
+    # 누출되어도 통과할 수 있으므로 부족하다).
+    env = {GEMINI_ENV_NAME: "SENTINEL_SECRET_VALUE", KAKAO_ENV_NAME: "k-key"}
+    load_keys(env)  # 값이 존재하는 환경이라는 것을 보여주기 위한 호출
     guide = format_setup_guide([GEMINI_ENV_NAME])
     assert "YOUR_KEY" in guide
+    assert "SENTINEL_SECRET_VALUE" not in guide

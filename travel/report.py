@@ -4,11 +4,31 @@ HTTP를 직접 호출하지 않고 llm 모듈을 통한다.
 """
 
 import json
+import re
 from pathlib import Path
 
 from travel.llm import LLMError, call_gemini
 
 RESULTS_DIR = Path("results")
+
+_OUTER_FENCE_RE = re.compile(
+    r"^```(?:markdown|md)?[ \t]*\r?\n(.*?)\r?\n?```[ \t]*$", re.DOTALL
+)
+
+
+def strip_outer_fence(text):
+    """전체를 감싸는 코드펜스(```` ``` ````/```` ```markdown ````/```` ```md ````)만 벗겨낸다.
+
+    프롬프트에서 코드펜스를 쓰지 말라고 요청해도 모델이 마크다운 전체를
+    코드펜스로 감싸는 경우가 있다. 문서 내부에 있는 코드펜스(예: 예시
+    코드 블록)는 건드리지 않고, 문서를 시작하고 끝맺는 바깥쪽 펜스만 제거한다.
+    """
+    if not isinstance(text, str):
+        return text
+    match = _OUTER_FENCE_RE.match(text.strip())
+    if match:
+        return match.group(1).strip()
+    return text
 
 
 def raw_path(date, results_dir=RESULTS_DIR):
@@ -185,7 +205,7 @@ def generate_report(api_key, date, recommendation, restaurants_by_city, errors):
     try:
         markdown = call_gemini(api_key, prompt)
         if isinstance(markdown, str) and markdown.strip():
-            return markdown.strip()
+            return strip_outer_fence(markdown.strip())
         errors.add("llm_report", "REPORT_ERROR", "빈 응답")
     except Exception as exc:
         errors.add("llm_report", "REPORT_ERROR", str(exc))

@@ -55,6 +55,24 @@ def build_parser():
     return parser
 
 
+def dedupe_errors(items):
+    """{step, type, message}가 완전히 같은 항목을 제거하고 첫 등장 순서를 보존한다.
+
+    캐시 재사용 시 재생된 오류와 이번 실행에서 새로 쌓인 오류를 합쳐 저장할 때,
+    같은 오류가 재실행마다 누적되는 것을 막기 위해 사용한다. step/type/message
+    중 하나라도 다른 항목은 서로 다른 오류로 취급해 그대로 남긴다.
+    """
+    seen = set()
+    result = []
+    for item in items:
+        key = (item.get("step", ""), item.get("type", ""), item.get("message", ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append(item)
+    return result
+
+
 def load_cached(date, refresh, results_dir=RESULTS_DIR):
     """재사용 가능한 원본 JSON이 있으면 돌려준다. 없으면 None."""
     if refresh:
@@ -79,11 +97,14 @@ def load_cached(date, refresh, results_dir=RESULTS_DIR):
 def run(date, refresh, keys, results_dir=RESULTS_DIR):
     errors = ErrorCollector()
 
+    generated_at = None
+
     cached = load_cached(date, refresh, results_dir)
     if cached:
         print("[캐시] 저장된 원본 데이터를 재사용합니다. (--refresh 로 무시 가능)")
         recommendation = cached["recommendation"]
         restaurants_by_city = cached["restaurants_by_city"]
+        generated_at = cached.get("generated_at") or None
         for item in cached.get("errors", []):
             if not isinstance(item, dict):
                 continue
@@ -108,17 +129,21 @@ def run(date, refresh, keys, results_dir=RESULTS_DIR):
             else:
                 print(f"    - {city}: 데이터 없음 (리포트는 계속 진행합니다)")
 
+        generated_at = datetime.now().isoformat(timespec="seconds")
         save_raw(
             date,
             {
                 "date": date,
-                "generated_at": datetime.now().isoformat(timespec="seconds"),
+                "generated_at": generated_at,
                 "recommendation": recommendation,
                 "restaurants_by_city": restaurants_by_city,
-                "errors": errors.to_list(),
+                "errors": dedupe_errors(errors.to_list()),
             },
             results_dir,
         )
+
+    if not generated_at:
+        generated_at = datetime.now().isoformat(timespec="seconds")
 
     print("[3/3] 최종 리포트 생성 중(LLM)...")
     markdown = generate_report(
@@ -131,10 +156,10 @@ def run(date, refresh, keys, results_dir=RESULTS_DIR):
         date,
         {
             "date": date,
-            "generated_at": datetime.now().isoformat(timespec="seconds"),
+            "generated_at": generated_at,
             "recommendation": recommendation,
             "restaurants_by_city": restaurants_by_city,
-            "errors": errors.to_list(),
+            "errors": dedupe_errors(errors.to_list()),
         },
         results_dir,
     )
