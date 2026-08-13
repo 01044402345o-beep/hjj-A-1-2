@@ -71,8 +71,19 @@ def search_restaurants(api_key, city, errors, size=5):
         return []
 
     try:
-        documents = response.json().get("documents", [])
+        payload = response.json()
     except ValueError:
+        errors.add("place_search", "PARSE_ERROR", f"invalid JSON for query={query}")
+        return []
+
+    # Verify payload is a dict
+    if not isinstance(payload, dict):
+        errors.add("place_search", "PARSE_ERROR", f"invalid JSON for query={query}")
+        return []
+
+    # Verify documents is a list
+    documents = payload.get("documents", [])
+    if not isinstance(documents, list):
         errors.add("place_search", "PARSE_ERROR", f"invalid JSON for query={query}")
         return []
 
@@ -80,4 +91,10 @@ def search_restaurants(api_key, city, errors, size=5):
         errors.add("place_search", "EMPTY_RESULT", f"0 results for query={query}")
         return []
 
-    return [normalize_place(item) for item in documents]
+    # Filter out non-dict entries to prevent crashes during normalization
+    result = []
+    for item in documents:
+        if isinstance(item, dict):
+            result.append(normalize_place(item))
+
+    return result

@@ -1,4 +1,8 @@
-from travel.places import classify_http_error, normalize_place
+from unittest.mock import Mock, patch
+import requests
+
+from travel.places import classify_http_error, normalize_place, search_restaurants
+from travel.errors import ErrorCollector
 
 KAKAO_ITEM = {
     "place_name": "흑돼지 맛집",
@@ -64,3 +68,186 @@ def test_normalize_handles_missing_optional_fields():
     assert result["address"] == ""
     assert result["category"] == ""
     assert result["url"] == ""
+
+
+# Tests for search_restaurants with mocking
+@patch("travel.places.requests.get")
+def test_search_restaurants_success_returns_normalized_list(mock_get):
+    """200 with documents → normalized list returned, no errors recorded"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"documents": [KAKAO_ITEM]}
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert len(result) == 1
+    assert result[0]["name"] == "흑돼지 맛집"
+    assert errors.is_empty()
+    mock_get.assert_called_once()
+    call_args = mock_get.call_args
+    assert call_args.kwargs["timeout"] == 15
+    assert call_args.kwargs["headers"]["Authorization"] == "KakaoAK TEST_KEY"
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_empty_documents(mock_get):
+    """200 with empty documents → returns [], records EMPTY_RESULT, exactly one request"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"documents": []}
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    assert not errors.is_empty()
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "EMPTY_RESULT"
+    assert mock_get.call_count == 1
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_auth_error(mock_get):
+    """401 → returns [], records AUTH_ERROR"""
+    mock_response = Mock()
+    mock_response.status_code = 401
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("WRONG_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "AUTH_ERROR"
+    assert "401" in error_list[0]["message"]
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_quota_error(mock_get):
+    """429 → returns [], records QUOTA_ERROR"""
+    mock_response = Mock()
+    mock_response.status_code = 429
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "QUOTA_ERROR"
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_timeout(mock_get):
+    """Timeout exception → returns [], records NETWORK_ERROR"""
+    mock_get.side_effect = requests.exceptions.Timeout()
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "NETWORK_ERROR"
+    assert "timeout" in error_list[0]["message"]
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_json_parse_error(mock_get):
+    """200 with invalid JSON → returns [], records PARSE_ERROR"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.side_effect = ValueError("Invalid JSON")
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "PARSE_ERROR"
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_non_dict_response(mock_get):
+    """200 with non-dict body (e.g. array) → returns [], records PARSE_ERROR, does not raise"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = [1, 2, 3]  # Array instead of dict
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "PARSE_ERROR"
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_non_list_documents(mock_get):
+    """documents field is not a list → returns [], records PARSE_ERROR"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"documents": "not a list"}
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    assert result == []
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["type"] == "PARSE_ERROR"
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_non_dict_document_entry(mock_get):
+    """documents list contains non-dict entry → does not raise, skips bad entry"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "documents": [
+            KAKAO_ITEM,
+            "not a dict",  # Bad entry
+            {"place_name": "another place", "road_address_name": "another address"},
+        ]
+    }
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    result = search_restaurants("TEST_KEY", "제주", errors)
+
+    # Should return 2 valid items, skipping the string
+    assert len(result) == 2
+    assert result[0]["name"] == "흑돼지 맛집"
+    assert result[1]["name"] == "another place"
+    assert errors.is_empty()
+
+
+@patch("travel.places.requests.get")
+def test_search_restaurants_verifies_timeout_and_auth_header(mock_get):
+    """Assert timeout=15 and Authorization header with KakaoAK"""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"documents": []}
+    mock_get.return_value = mock_response
+
+    errors = ErrorCollector()
+    search_restaurants("MY_TEST_KEY_12345", "부산", errors, size=10)
+
+    call_args = mock_get.call_args
+    assert call_args.kwargs["timeout"] == 15
+    assert call_args.kwargs["headers"]["Authorization"].startswith("KakaoAK ")
+    assert call_args.kwargs["headers"]["Authorization"] == "KakaoAK MY_TEST_KEY_12345"
+    # Verify query and size params
+    assert call_args.kwargs["params"]["query"] == "부산 맛집"
+    assert call_args.kwargs["params"]["size"] == 10
