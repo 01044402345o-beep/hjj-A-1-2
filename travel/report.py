@@ -171,10 +171,10 @@ def generate_report(api_key, date, recommendation, restaurants_by_city, errors):
     )
     try:
         markdown = call_gemini(api_key, prompt)
-        if markdown.strip():
+        if isinstance(markdown, str) and markdown.strip():
             return markdown.strip()
         errors.add("llm_report", "REPORT_ERROR", "빈 응답")
-    except LLMError as exc:
+    except Exception as exc:
         errors.add("llm_report", "REPORT_ERROR", str(exc))
 
     print("    - 리포트 생성 실패. 템플릿 기반 리포트로 대체합니다.")

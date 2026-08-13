@@ -1,12 +1,17 @@
 import json
+from unittest.mock import patch
 
+from travel.errors import ErrorCollector
+from travel.llm import LLMError
 from travel.report import (
     build_fallback_report,
     build_report_prompt,
+    generate_report,
     load_raw,
     raw_path,
     report_path,
     save_raw,
+    save_report,
 )
 
 RECOMMENDATION = {
@@ -109,3 +114,110 @@ def test_report_prompt_includes_data_and_no_invention_rule():
     assert "2026-03-15" in prompt
     assert "흑돼지 맛집" in prompt
     assert "지어내지" in prompt
+
+
+def test_save_report_writes_to_correct_path(tmp_path):
+    markdown = "# 테스트 리포트\n\n## 섹션\n\n이것은 테스트입니다."
+    path = save_report("2026-03-15", markdown, tmp_path)
+    assert path.name == "2026-03-15_travel_plan.md"
+    assert path.exists()
+    assert path.read_text(encoding="utf-8") == markdown
+
+
+def test_save_report_creates_parent_directories(tmp_path):
+    target = tmp_path / "nested" / "results"
+    markdown = "# 테스트"
+    path = save_report("2026-03-15", markdown, target)
+    assert path.parent == target
+    assert path.exists()
+
+
+def test_save_report_preserves_korean_text(tmp_path):
+    markdown = "# 제주 여행 리포트\n\n## 추천 지역\n\n강릉과 제주는 좋습니다."
+    path = save_report("2026-03-15", markdown, tmp_path)
+    content = path.read_text(encoding="utf-8")
+    assert "제주" in content
+    assert "강릉" in content
+    assert "좋습니다" in content
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_success_returns_markdown_and_empty_errors(mock_call, tmp_path):
+    mock_call.return_value = "# 리포트\n\n좋습니다."
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert result == "# 리포트\n\n좋습니다."
+    assert errors.is_empty()
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_empty_response_returns_fallback_with_error(mock_call):
+    mock_call.return_value = "   "
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert "템플릿을 통해 자동 생성" in result
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["step"] == "llm_report"
+    assert error_list[0]["type"] == "REPORT_ERROR"
+    assert error_list[0]["message"] == "빈 응답"
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_llm_error_returns_fallback(mock_call):
+    mock_call.side_effect = LLMError("HTTP 500: Server Error")
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert "템플릿을 통해 자동 생성" in result
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["step"] == "llm_report"
+    assert error_list[0]["type"] == "REPORT_ERROR"
+    assert "HTTP 500" in error_list[0]["message"]
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_runtime_error_returns_fallback(mock_call):
+    mock_call.side_effect = RuntimeError("boom")
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert "템플릿을 통해 자동 생성" in result
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["step"] == "llm_report"
+    assert error_list[0]["type"] == "REPORT_ERROR"
+    assert "boom" in error_list[0]["message"]
+
+
+@patch("travel.report.call_gemini")
+def test_generate_report_non_string_return_treated_as_empty(mock_call):
+    mock_call.return_value = 12345
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    assert "템플릿을 통해 자동 생성" in result
+    error_list = errors.to_list()
+    assert len(error_list) == 1
+    assert error_list[0]["message"] == "빈 응답"
+
+
+@patch("travel.report.call_gemini")
+def test_fallback_includes_llm_error_in_summary(mock_call):
+    mock_call.side_effect = LLMError("Test failure")
+    errors = ErrorCollector()
+    result = generate_report(
+        "TEST_KEY", "2026-03-15", RECOMMENDATION, RESTAURANTS, errors
+    )
+    section = result.split("## 오류 요약")[1]
+    assert "llm_report" in section
+    assert "REPORT_ERROR" in section
+    assert "Test failure" in section
