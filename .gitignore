@@ -2,9 +2,6 @@
 .env
 .env.local
 
-# 실행 결과물
-results/
-
 # Python
 __pycache__/
 *.py[cod]
@@ -14,3 +11,7 @@ venv/
 
 # SDD 작업 디렉터리 (스크래치)
 .superpowers/
+
+# 과제 지시문 원본 / PDF (제출물 아님)
+자료/
+README.pdf
