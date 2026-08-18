@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>국내 여행 추천 리포트</title>
+<style>
+:root { --bg:#faf9f7; --fg:#1f1d1b; --muted:#6b6560; --line:#e3ded7; --card:#fff;
+        --accent:#8a5a2b; --warn:#a1521a; --err:#b3261e; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#171513; --fg:#eeeae5; --muted:#a49c93; --line:#332f2b; --card:#201d1a;
+          --accent:#d9a15f; --warn:#e0a06a; --err:#f2b8b5; }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--fg);
+       font:16px/1.7 "Segoe UI","Malgun Gothic",system-ui,sans-serif; }
+.wrap { max-width:860px; margin:0 auto; padding:40px 20px 80px }
+h1.page { font-size:1.5rem; margin:0 0 4px }
+p.lede { color:var(--muted); margin:0 0 28px }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px;
+          padding:22px 26px; margin-bottom:22px }
+h2.sec { margin:0 0 4px; font-size:1.02rem }
+p.sub { margin:0 0 16px; color:var(--muted); font-size:.87rem }
+form { display:flex; flex-wrap:wrap; gap:12px; align-items:center }
+input[type=date] { font:inherit; padding:8px 10px; border:1px solid var(--line);
+                   border-radius:8px; background:var(--bg); color:var(--fg) }
+button { font:inherit; padding:9px 18px; border:0; border-radius:8px;
+         background:var(--accent); color:#fff; cursor:pointer }
+button:hover { filter:brightness(1.08) }
+label.check { color:var(--muted); font-size:.9rem; display:flex; align-items:center; gap:6px }
+.badges { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 22px }
+.badge { font-size:.8rem; border:1px solid var(--line); border-radius:999px;
+         padding:4px 12px; color:var(--muted); background:var(--card) }
+.badge.warn { color:var(--warn); border-color:var(--warn) }
+.error { color:var(--err); margin:12px 0 0; font-size:.92rem }
+.report h1 { font-size:1.3rem; border-bottom:1px solid var(--line); padding-bottom:10px }
+.report h2 { font-size:1.06rem; margin-top:30px }
+.report h3 { font-size:1rem; margin-top:24px; color:var(--accent) }
+blockquote { margin:0; padding:8px 14px; border-left:3px solid var(--accent); color:var(--muted) }
+.table-wrap { overflow-x:auto }
+table { border-collapse:collapse; width:100%; font-size:.88rem; margin:10px 0 }
+th,td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top }
+th { background:color-mix(in srgb, var(--line) 40%, transparent) }
+a { color:var(--accent) }
+code { background:color-mix(in srgb, var(--line) 50%, transparent);
+       padding:1px 5px; border-radius:4px; font-size:.85em }
+pre { background:color-mix(in srgb, var(--line) 35%, transparent); padding:14px;
+      border-radius:8px; overflow-x:auto; font-size:.82rem; line-height:1.5; margin:0 }
+details summary { cursor:pointer; color:var(--muted); font-size:.9rem }
+details[open] summary { margin-bottom:10px }
+</style></head>
+<body><div class="wrap"><h1 class="page">국내 여행 추천 리포트</h1><p class="lede">LLM(Gemini)이 추천한 지역에 지도 API(Kakao Local)로 맛집을 붙여 만든 리포트입니다.</p><section><h2 class="sec">생성된 리포트</h2><p class="sub">날짜를 누르면 리포트가 열립니다.</p><ul><li><a href="./report-2026-10-03.html">2026-10-03</a> — 속초, 경주, 안동 <span class="badge warn">오류 3건 기록</span></li><li><a href="./report-2026-09-19.html">2026-09-19</a> — 경주, 평창, 제주</li><li><a href="./report-2026-08-22.html">2026-08-22</a> — 평창, 삼척, 제주</li><li><a href="./report-2026-08-18.html">2026-08-18</a> — 평창, 강릉, 태백 <span class="badge warn">오류 1건 기록</span></li></ul></section><section><h2 class="sec">직접 실행해 보려면</h2><p class="sub">이 페이지는 정적 페이지라 날짜 입력이 동작하지 않습니다. 새 날짜로 리포트를 만들려면 저장소를 내려받아 실행하세요.</p><pre>git clone https://github.com/01044402345o-beep/hjj-A-1-2.git
+cd hjj-A-1-2
+pip install -r requirements.txt
+python travel_planner.py --date "2026-09-19"   # CLI
+python web.py --mock                          # 웹 UI (키 없이 확인)</pre><p><a href="https://github.com/01044402345o-beep/hjj-A-1-2" target="_blank" rel="noopener">GitHub 저장소 보기 →</a></p></section></div></body></html>
