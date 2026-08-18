@@ -210,3 +210,15 @@ def test_failure_page_shows_reason_from_stderr(tmp_path, monkeypatch):
     assert status == 200
     assert "QUOTA_ERROR" in body
     assert "잠시 후 다시 시도" in body
+
+
+def test_daily_limit_fits_gemini_free_tier_quota():
+    """리포트 1개당 Gemini 2회 호출. 무료 등급 일일 한도(20회) 안에 들어와야 한다.
+
+    이 값을 무심코 올리면 평가자가 데모에서 QUOTA_ERROR 화면을 보게 된다.
+    """
+    import web
+
+    gemini_calls_per_report = 2
+    gemini_free_tier_daily = 20
+    assert web.DEFAULT_DAILY_LIMIT * gemini_calls_per_report <= gemini_free_tier_daily

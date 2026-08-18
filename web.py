@@ -33,7 +33,11 @@ from travel.report import RESULTS_DIR, raw_path, report_path
 from travel_planner import parse_date, run
 
 MAX_BODY = 8192  # 폼 본문은 아주 작다. 그 이상은 받지 않는다.
-DEFAULT_DAILY_LIMIT = 20  # --public 에서 하루에 허용할 신규 생성 횟수
+# --public 에서 하루에 허용할 신규 생성 횟수.
+# 리포트 1개당 Gemini를 2회 호출한다(1차 추천 + 리포트 생성). Gemini 무료
+# 등급의 일일 한도가 모델당 20회이므로, 8회 생성 = 16회 호출로 한도 안에
+# 들어오면서 CLI 실행용 여유분도 남긴다. 이 값을 올리려면 먼저 쿼터를 확인할 것.
+DEFAULT_DAILY_LIMIT = 8
 REPO_URL = "https://github.com/01044402345o-beep/hjj-A-1-2"
 # 공개 배포는 호스팅 응답 시간 제한이 있어 추천 지역 수를 줄인다.
 # 지역이 늘수록 리포트 생성 LLM의 입출력이 길어져 응답이 느려진다.
