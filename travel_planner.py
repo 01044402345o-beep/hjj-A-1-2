@@ -96,7 +96,7 @@ def load_cached(date, refresh, results_dir=RESULTS_DIR):
     return payload
 
 
-def run(date, refresh, keys, results_dir=RESULTS_DIR):
+def run(date, refresh, keys, results_dir=RESULTS_DIR, max_cities=None):
     errors = ErrorCollector()
 
     generated_at = None
@@ -114,7 +114,9 @@ def run(date, refresh, keys, results_dir=RESULTS_DIR):
     else:
         print("[1/3] 1차 추천 생성 중(LLM)...")
         try:
-            recommendation = get_recommendation(keys["gemini"], date, errors)
+            recommendation = get_recommendation(
+                keys["gemini"], date, errors, max_cities
+            )
         except LLMError as exc:
             print(f"[오류] 1차 추천을 생성하지 못했습니다: {exc}", file=sys.stderr)
             return 1

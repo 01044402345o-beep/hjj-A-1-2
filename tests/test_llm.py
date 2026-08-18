@@ -255,3 +255,68 @@ def test_get_recommendation_network_failure_both_calls_raises_after_two_calls(mo
         get_recommendation("TEST_KEY", "2026-03-15", errors)
 
     assert mock_call.call_count == 2
+
+
+# --- 추천 지역 수 제한 (공개 배포용) ---
+
+
+def test_limit_cities_는_지정한_수만큼_남긴다():
+    from travel.llm import limit_cities
+
+    rec = {
+        "recommended_city": "제주",
+        "recommended_cities": [{"city": "제주"}, {"city": "강릉"}, {"city": "경주"}],
+    }
+    trimmed = limit_cities(rec, 2)
+    assert [c["city"] for c in trimmed["recommended_cities"]] == ["제주", "강릉"]
+    assert trimmed["recommended_city"] == "제주"
+
+
+def test_limit_cities_는_None이면_그대로_둔다():
+    from travel.llm import limit_cities
+
+    rec = {"recommended_cities": [{"city": "제주"}, {"city": "강릉"}, {"city": "경주"}]}
+    assert limit_cities(rec, None) is rec
+
+
+def test_limit_cities_는_원본을_바꾸지_않는다():
+    from travel.llm import limit_cities
+
+    rec = {"recommended_cities": [{"city": "제주"}, {"city": "강릉"}]}
+    limit_cities(rec, 1)
+    assert len(rec["recommended_cities"]) == 2
+
+
+def test_limit_cities_는_이미_적으면_그대로_둔다():
+    from travel.llm import limit_cities
+
+    rec = {"recommended_cities": [{"city": "제주"}]}
+    assert limit_cities(rec, 3) is rec
+
+
+def test_프롬프트는_max_cities를_반영한다():
+    from travel.llm import build_recommend_prompt
+
+    assert "2~3곳" in build_recommend_prompt("2026-09-19")
+    assert "2곳" in build_recommend_prompt("2026-09-19", 2)
+    assert "2~3곳" not in build_recommend_prompt("2026-09-19", 2)
+
+
+def test_get_recommendation은_모델이_더_많이_줘도_잘라낸다(monkeypatch):
+    """프롬프트로 2곳을 요청해도 모델이 3곳을 줄 수 있다. 방어적으로 자른다."""
+    import json as _json
+
+    from travel import llm
+    from travel.errors import ErrorCollector
+
+    payload = {
+        "recommended_cities": [
+            {"city": "제주", "weather": "맑음", "events": [], "reason": "a"},
+            {"city": "강릉", "weather": "맑음", "events": [], "reason": "b"},
+            {"city": "경주", "weather": "맑음", "events": [], "reason": "c"},
+        ]
+    }
+    monkeypatch.setattr(llm, "call_gemini", lambda *a, **k: _json.dumps(payload))
+
+    result = llm.get_recommendation("key", "2026-09-19", ErrorCollector(), max_cities=2)
+    assert [c["city"] for c in result["recommended_cities"]] == ["제주", "강릉"]

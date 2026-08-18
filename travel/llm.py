@@ -117,9 +117,15 @@ def normalize_recommendation(data):
     }
 
 
-def build_recommend_prompt(date):
+def build_recommend_prompt(date, max_cities=None):
+    """1차 추천 프롬프트. max_cities가 주어지면 그 수만큼만 요청한다.
+
+    공개 배포는 응답 시간 제한이 있어 지역 수를 줄여야 한다. 프롬프트로 요청하되
+    모델이 더 많이 돌려줄 수 있으므로 get_recommendation에서 한 번 더 잘라낸다.
+    """
+    count = "2~3곳" if max_cities is None else f"{max_cities}곳"
     return f"""당신은 국내 여행 플래너입니다.
-여행 날짜는 {date} 입니다. 이 시기에 여행하기 좋은 대한민국 국내 지역 2~3곳을 추천하세요.
+여행 날짜는 {date} 입니다. 이 시기에 여행하기 좋은 대한민국 국내 지역 {count}을 추천하세요.
 
 반드시 아래 형식의 JSON 객체 **하나만** 출력하세요.
 설명 문장, 인사말, 마크다운 코드펜스를 붙이지 마세요.
@@ -149,14 +155,34 @@ def build_retry_prompt(date):
 {{"recommended_cities": [{{"city": "", "weather": "", "events": [], "reason": ""}}]}}"""
 
 
-def get_recommendation(api_key, date, errors):
+def limit_cities(recommendation, max_cities):
+    """추천 지역 수를 max_cities개로 줄인다. None이면 그대로 둔다.
+
+    최상위 recommended_city/weather/events/reason은 첫 번째 지역에서 파생되므로
+    뒤쪽을 잘라내도 요구 스키마는 그대로 유지된다.
+    """
+    if not max_cities:
+        return recommendation
+    cities = recommendation.get("recommended_cities") or []
+    if len(cities) <= max_cities:
+        return recommendation
+    trimmed = dict(recommendation)
+    trimmed["recommended_cities"] = cities[:max_cities]
+    return trimmed
+
+
+def get_recommendation(api_key, date, errors, max_cities=None):
     """1차 추천 JSON을 얻는다. 파싱 실패 시 단 1회만 재시도한다."""
-    prompts = [build_recommend_prompt(date), build_retry_prompt(date)]
+    prompts = [
+        build_recommend_prompt(date, max_cities),
+        build_retry_prompt(date),
+    ]
 
     for attempt, prompt in enumerate(prompts, start=1):
         try:
             raw = call_gemini(api_key, prompt)
-            return normalize_recommendation(extract_json(raw))
+            parsed = normalize_recommendation(extract_json(raw))
+            return limit_cities(parsed, max_cities)
         except (ValueError, LLMError) as exc:
             errors.add("llm_recommend", "PARSE_ERROR", f"attempt {attempt}: {exc}")
             if attempt == len(prompts):

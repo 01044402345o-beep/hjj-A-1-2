@@ -156,3 +156,25 @@ def test_create_server_binds_localhost_by_default(tmp_path):
         assert httpd.server_address[0] == "127.0.0.1"
     finally:
         httpd.server_close()
+
+
+def test_public_mode_limits_report_to_two_cities(public_server, tmp_path):
+    """공개 모드는 응답 시간 확보를 위해 추천 지역을 2곳으로 줄인다."""
+    import json
+
+    url, _ = public_server
+    status, body = post(url + "/plan", {"date": "2026-08-18"})
+    assert status == 200
+
+    payload = json.loads((tmp_path / "2026-08-18_raw.json").read_text(encoding="utf-8"))
+    cities = payload["recommendation"]["recommended_cities"]
+    assert len(cities) == 2
+
+
+def test_local_mode_keeps_all_cities(server, tmp_path):
+    """로컬 실행은 제한 없이 모델이 준 지역을 모두 쓴다."""
+    import json
+
+    post(server + "/plan", {"date": "2026-08-18"})
+    payload = json.loads((tmp_path / "2026-08-18_raw.json").read_text(encoding="utf-8"))
+    assert len(payload["recommendation"]["recommended_cities"]) == 3

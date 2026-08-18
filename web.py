@@ -35,6 +35,9 @@ from travel_planner import parse_date, run
 MAX_BODY = 8192  # 폼 본문은 아주 작다. 그 이상은 받지 않는다.
 DEFAULT_DAILY_LIMIT = 20  # --public 에서 하루에 허용할 신규 생성 횟수
 REPO_URL = "https://github.com/01044402345o-beep/hjj-A-1-2"
+# 공개 배포는 호스팅 응답 시간 제한이 있어 추천 지역 수를 줄인다.
+# 지역이 늘수록 리포트 생성 LLM의 입출력이 길어져 응답이 느려진다.
+PUBLIC_MAX_CITIES = 2
 _RUN_LOCK = threading.Lock()  # run()은 결과 파일을 공유하므로 한 번에 하나만 돈다
 
 
@@ -210,7 +213,13 @@ def make_handler(use_mock, results_dir, public=False, limiter=None):
             with _RUN_LOCK:
                 with contextlib.redirect_stdout(buffer):
                     try:
-                        code = run(date, refresh, keys, results_dir)
+                        code = run(
+                            date,
+                            refresh,
+                            keys,
+                            results_dir,
+                            PUBLIC_MAX_CITIES if public else None,
+                        )
                     except Exception as exc:  # 웹 UI가 통째로 죽지 않게 흡수한다
                         code = 1
                         print("[예외] " + type(exc).__name__ + ": " + str(exc))
