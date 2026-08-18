@@ -6,19 +6,10 @@
 
 import requests
 
+from travel.errors import classify_http_error
+
 KAKAO_URL = "https://dapi.kakao.com/v2/local/search/keyword.json"
 TIMEOUT = 15
-
-
-def classify_http_error(status):
-    """HTTP 상태 코드를 오류 유형 문자열로 매핑한다."""
-    if status in (401, 403):
-        return "AUTH_ERROR"
-    if status == 429:
-        return "QUOTA_ERROR"
-    if 500 <= status < 600:
-        return "SERVER_ERROR"
-    return "HTTP_ERROR"
 
 
 def _to_float(value):

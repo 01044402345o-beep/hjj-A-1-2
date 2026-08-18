@@ -1,4 +1,18 @@
-"""실행 중 발생한 오류를 수집한다. 다른 모듈에 의존하지 않는 순수 데이터 구조."""
+"""실행 중 발생한 오류를 수집하고 분류한다. 다른 모듈에 의존하지 않는다."""
+
+
+def classify_http_error(status):
+    """HTTP 상태 코드를 오류 유형 문자열로 매핑한다.
+
+    지도 API와 LLM API가 같은 기준으로 오류를 분류하도록 여기에 둔다.
+    """
+    if status in (401, 403):
+        return "AUTH_ERROR"
+    if status == 429:
+        return "QUOTA_ERROR"
+    if 500 <= status < 600:
+        return "SERVER_ERROR"
+    return "HTTP_ERROR"
 
 
 class ErrorCollector:

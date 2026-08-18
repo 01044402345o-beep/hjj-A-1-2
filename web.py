@@ -209,9 +209,12 @@ def make_handler(use_mock, results_dir, public=False, limiter=None):
                 return
 
             buffer = io.StringIO()
-            # run()은 결과 파일을 공유하므로 요청이 겹쳐도 한 번에 하나만 돌린다
+            # run()은 결과 파일을 공유하므로 요청이 겹쳐도 한 번에 하나만 돌린다.
+            # 실패 원인은 stderr로 나가므로 함께 캡처해야 화면에 보인다.
             with _RUN_LOCK:
-                with contextlib.redirect_stdout(buffer):
+                with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(
+                    buffer
+                ):
                     try:
                         code = run(
                             date,

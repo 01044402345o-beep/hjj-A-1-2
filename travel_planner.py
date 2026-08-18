@@ -75,6 +75,20 @@ def dedupe_errors(items):
     return result
 
 
+REMEDIES = {
+    "AUTH_ERROR": "  → API 키가 올바른지, 사용 권한이 있는지 확인하세요.",
+    "QUOTA_ERROR": "  → 호출 한도를 초과했습니다. 잠시 후 다시 시도하세요.",
+    "SERVER_ERROR": "  → 제공자 서버 문제입니다. 잠시 후 다시 시도하세요.",
+    "NETWORK_ERROR": "  → 네트워크 연결과 방화벽 설정을 확인하세요.",
+    "PARSE_ERROR": "  → 모델이 JSON을 돌려주지 않았습니다. 잠시 후 다시 시도하세요.",
+}
+
+
+def remedy_for(error_type):
+    """오류 유형별 대응 안내 문구. 알 수 없는 유형이면 일반 안내를 준다."""
+    return REMEDIES.get(error_type, "  → 잠시 후 다시 시도하세요.")
+
+
 def load_cached(date, refresh, results_dir=RESULTS_DIR):
     """재사용 가능한 원본 JSON이 있으면 돌려준다. 없으면 None."""
     if refresh:
@@ -118,7 +132,12 @@ def run(date, refresh, keys, results_dir=RESULTS_DIR, max_cities=None):
                 keys["gemini"], date, errors, max_cities
             )
         except LLMError as exc:
-            print(f"[오류] 1차 추천을 생성하지 못했습니다: {exc}", file=sys.stderr)
+            error_type = getattr(exc, "error_type", "PARSE_ERROR")
+            print(
+                f"[오류] 1차 추천을 생성하지 못했습니다 ({error_type}): {exc}",
+                file=sys.stderr,
+            )
+            print(remedy_for(error_type), file=sys.stderr)
             return 1
         cities = [c["city"] for c in recommendation["recommended_cities"]]
         print(f"    - recommended_cities: {cities}")

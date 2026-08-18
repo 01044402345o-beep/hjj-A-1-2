@@ -226,3 +226,39 @@ def test_parser_accepts_single_dash_date_alias():
     parser = build_parser()
     args = parser.parse_args(["-date", "2026-03-15"])
     assert args.date == "2026-03-15"
+
+
+# --- 오류 유형별 대응 안내 ---
+
+
+def test_remedy_for는_유형별로_다른_안내를_준다():
+    from travel_planner import remedy_for
+
+    assert "키" in remedy_for("AUTH_ERROR")
+    assert "한도" in remedy_for("QUOTA_ERROR")
+    assert "네트워크" in remedy_for("NETWORK_ERROR")
+
+
+def test_remedy_for는_모르는_유형에도_안내를_준다():
+    from travel_planner import remedy_for
+
+    assert remedy_for("WHAT_IS_THIS")
+
+
+def test_run은_LLM_실패시_유형과_대응을_stderr로_남긴다(tmp_path, monkeypatch, capsys):
+    """웹 UI가 이 출력을 캡처해 화면에 보여준다."""
+    import travel_planner
+    from travel.llm import LLMError
+
+    def boom(*args, **kwargs):
+        raise LLMError("HTTP 429: rate limited", "QUOTA_ERROR")
+
+    monkeypatch.setattr(travel_planner, "get_recommendation", boom)
+    code = travel_planner.run(
+        "2026-09-19", True, {"gemini": "k", "kakao": "k"}, tmp_path
+    )
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "QUOTA_ERROR" in captured.err
+    assert "잠시 후 다시 시도" in captured.err

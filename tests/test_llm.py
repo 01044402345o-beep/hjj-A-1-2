@@ -320,3 +320,100 @@ def test_get_recommendation은_모델이_더_많이_줘도_잘라낸다(monkeypa
 
     result = llm.get_recommendation("key", "2026-09-19", ErrorCollector(), max_cities=2)
     assert [c["city"] for c in result["recommended_cities"]] == ["제주", "강릉"]
+
+
+# --- 오류 유형 분류 ---
+
+
+def test_LLMError는_기본으로_PARSE_ERROR다():
+    from travel.llm import LLMError
+
+    assert LLMError("boom").error_type == "PARSE_ERROR"
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        (401, "AUTH_ERROR"),
+        (403, "AUTH_ERROR"),
+        (429, "QUOTA_ERROR"),
+        (500, "SERVER_ERROR"),
+        (503, "SERVER_ERROR"),
+        (400, "HTTP_ERROR"),
+    ],
+)
+def test_call_gemini는_HTTP_상태를_유형으로_분류한다(monkeypatch, status, expected):
+    import requests
+
+    from travel import llm
+
+    class FakeResponse:
+        status_code = status
+        text = "error body"
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResponse())
+    with pytest.raises(llm.LLMError) as exc:
+        llm.call_gemini("key", "prompt")
+    assert exc.value.error_type == expected
+
+
+def test_call_gemini_타임아웃은_NETWORK_ERROR다(monkeypatch):
+    import requests
+
+    from travel import llm
+
+    def boom(*a, **k):
+        raise requests.exceptions.Timeout()
+
+    monkeypatch.setattr(requests, "post", boom)
+    with pytest.raises(llm.LLMError) as exc:
+        llm.call_gemini("key", "prompt")
+    assert exc.value.error_type == "NETWORK_ERROR"
+
+
+def test_call_gemini_응답구조_오류는_PARSE_ERROR다(monkeypatch):
+    import requests
+
+    from travel import llm
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+
+        def json(self):
+            return {"unexpected": True}
+
+    monkeypatch.setattr(requests, "post", lambda *a, **k: FakeResponse())
+    with pytest.raises(llm.LLMError) as exc:
+        llm.call_gemini("key", "prompt")
+    assert exc.value.error_type == "PARSE_ERROR"
+
+
+def test_get_recommendation은_쿼터_오류를_그대로_기록한다(monkeypatch):
+    """호출 제한으로 실패한 것을 PARSE_ERROR로 뭉뚱그리지 않는다."""
+    from travel import llm
+    from travel.errors import ErrorCollector
+
+    def boom(*a, **k):
+        raise llm.LLMError("HTTP 429: rate limited", "QUOTA_ERROR")
+
+    monkeypatch.setattr(llm, "call_gemini", boom)
+    errors = ErrorCollector()
+    with pytest.raises(llm.LLMError) as exc:
+        llm.get_recommendation("key", "2026-09-19", errors)
+
+    assert exc.value.error_type == "QUOTA_ERROR"
+    recorded = errors.to_list()
+    assert len(recorded) == 2  # 최초 시도 + 재시도 1회
+    assert {e["type"] for e in recorded} == {"QUOTA_ERROR"}
+
+
+def test_get_recommendation_파싱_실패는_PARSE_ERROR로_남는다(monkeypatch):
+    from travel import llm
+    from travel.errors import ErrorCollector
+
+    monkeypatch.setattr(llm, "call_gemini", lambda *a, **k: "JSON이 아닙니다")
+    errors = ErrorCollector()
+    with pytest.raises(llm.LLMError):
+        llm.get_recommendation("key", "2026-09-19", errors)
+    assert {e["type"] for e in errors.to_list()} == {"PARSE_ERROR"}

@@ -5,6 +5,8 @@ import re
 
 import requests
 
+from travel.errors import classify_http_error
+
 GEMINI_MODEL = "gemini-3.6-flash"
 GEMINI_URL = (
     f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
@@ -17,7 +19,16 @@ _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 
 
 class LLMError(Exception):
-    """LLM 호출 또는 파싱이 최종적으로 실패했을 때 발생한다."""
+    """LLM 호출 또는 파싱이 최종적으로 실패했을 때 발생한다.
+
+    error_type은 지도 API와 같은 어휘를 쓴다: AUTH_ERROR / QUOTA_ERROR /
+    SERVER_ERROR / HTTP_ERROR / NETWORK_ERROR / PARSE_ERROR. 인증 실패와 쿼터
+    초과는 대응 방법이 다르므로(키 점검 vs 잠시 후 재시도) 구분해서 기록한다.
+    """
+
+    def __init__(self, message, error_type="PARSE_ERROR"):
+        super().__init__(message)
+        self.error_type = error_type
 
 
 def call_gemini(api_key, prompt, timeout=TIMEOUT):
@@ -33,19 +44,22 @@ def call_gemini(api_key, prompt, timeout=TIMEOUT):
             GEMINI_URL, headers=headers, json=payload, timeout=timeout
         )
     except requests.exceptions.Timeout:
-        raise LLMError(f"요청 시간 초과({timeout}초)")
+        raise LLMError(f"요청 시간 초과({timeout}초)", "NETWORK_ERROR")
     except requests.exceptions.RequestException as exc:
-        raise LLMError(f"네트워크 오류: {type(exc).__name__}")
+        raise LLMError(f"네트워크 오류: {type(exc).__name__}", "NETWORK_ERROR")
 
     if response.status_code != 200:
         # 응답 본문은 앞부분만 남긴다. 키가 로그에 남지 않도록 헤더는 출력하지 않는다.
-        raise LLMError(f"HTTP {response.status_code}: {response.text[:200]}")
+        raise LLMError(
+            f"HTTP {response.status_code}: {response.text[:200]}",
+            classify_http_error(response.status_code),
+        )
 
     try:
         data = response.json()
         return data["candidates"][0]["content"]["parts"][0]["text"]
     except (ValueError, KeyError, IndexError) as exc:
-        raise LLMError(f"예상과 다른 응답 구조: {type(exc).__name__}")
+        raise LLMError(f"예상과 다른 응답 구조: {type(exc).__name__}", "PARSE_ERROR")
 
 
 def extract_json(text):
@@ -184,9 +198,17 @@ def get_recommendation(api_key, date, errors, max_cities=None):
             parsed = normalize_recommendation(extract_json(raw))
             return limit_cities(parsed, max_cities)
         except (ValueError, LLMError) as exc:
-            errors.add("llm_recommend", "PARSE_ERROR", f"attempt {attempt}: {exc}")
+            # ValueError는 JSON 추출/검증 실패이므로 PARSE_ERROR,
+            # LLMError는 호출 단계에서 판정한 유형을 그대로 쓴다.
+            error_type = getattr(exc, "error_type", "PARSE_ERROR")
+            errors.add("llm_recommend", error_type, f"attempt {attempt}: {exc}")
             if attempt == len(prompts):
-                raise LLMError(f"1차 추천 생성 실패(재시도 1회 포함): {exc}")
-            print("    - 응답 파싱 실패. 프롬프트를 단순화하여 1회 재시도합니다...")
+                raise LLMError(
+                    f"1차 추천 생성 실패(재시도 1회 포함): {exc}", error_type
+                )
+            print(
+                f"    - 1차 추천 실패({error_type}). "
+                "프롬프트를 단순화하여 1회 재시도합니다..."
+            )
 
     raise LLMError("1차 추천 생성 실패")

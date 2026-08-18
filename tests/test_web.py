@@ -178,3 +178,35 @@ def test_local_mode_keeps_all_cities(server, tmp_path):
     post(server + "/plan", {"date": "2026-08-18"})
     payload = json.loads((tmp_path / "2026-08-18_raw.json").read_text(encoding="utf-8"))
     assert len(payload["recommendation"]["recommended_cities"]) == 3
+
+
+def test_failure_page_shows_reason_from_stderr(tmp_path, monkeypatch):
+    """실패 원인은 stderr로 나간다. 화면에 보이지 않으면 평가자가 원인을 알 수 없다."""
+    import sys
+    import threading as _threading
+
+    import travel_planner
+    import web
+
+    def failing_run(date, refresh, keys, results_dir=None, max_cities=None):
+        print("[1/3] 1차 추천 생성 중(LLM)...")
+        print("[오류] 1차 추천을 생성하지 못했습니다 (QUOTA_ERROR): HTTP 429", file=sys.stderr)
+        print(travel_planner.remedy_for("QUOTA_ERROR"), file=sys.stderr)
+        return 1
+
+    monkeypatch.setattr(web, "run", failing_run)
+
+    httpd = web.create_server(port=0, use_mock=True, results_dir=tmp_path)
+    thread = _threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = post(url + "/plan", {"date": "2026-09-19"})
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+    assert status == 200
+    assert "QUOTA_ERROR" in body
+    assert "잠시 후 다시 시도" in body
