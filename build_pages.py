@@ -18,6 +18,7 @@ from travel.report import RESULTS_DIR
 
 DOCS_DIR = Path("docs")
 REPO_URL = "https://github.com/01044402345o-beep/hjj-A-1-2"
+LIVE_URL = "https://hjj-a-1-2.onrender.com"
 
 
 def collect_dates(results_dir=RESULTS_DIR):
@@ -71,6 +72,12 @@ def index_page(entries):
     body = [
         '<h1 class="page">국내 여행 추천 리포트</h1>',
         '<p class="lede">LLM(Gemini)이 추천한 지역에 지도 API(Kakao Local)로 맛집을 붙여 만든 리포트입니다.</p>',
+        '<section><h2 class="sec">직접 날짜를 넣어보려면</h2>',
+        '<p class="sub">이 페이지는 이미 만들어 둔 리포트를 보여주는 정적 페이지입니다. '
+        "새 날짜를 입력해 실제로 생성해 보려면 아래 데모를 이용하세요. 무료 서버라 "
+        "첫 접속 시 깨어나는 데 50초 안팎 걸릴 수 있습니다.</p>",
+        '<p><a href="' + LIVE_URL + '" target="_blank" rel="noopener">'
+        "실행 데모 열기 →</a></p></section>",
         '<section><h2 class="sec">생성된 리포트</h2>',
         '<p class="sub">날짜를 누르면 리포트가 열립니다.</p><ul>',
     ]
@@ -83,9 +90,8 @@ def index_page(entries):
         )
     body.append("</ul></section>")
     body += [
-        '<section><h2 class="sec">직접 실행해 보려면</h2>',
-        '<p class="sub">이 페이지는 정적 페이지라 날짜 입력이 동작하지 않습니다. '
-        "새 날짜로 리포트를 만들려면 저장소를 내려받아 실행하세요.</p>",
+        '<section><h2 class="sec">직접 내려받아 실행하려면</h2>',
+        '<p class="sub">제한 없이 실행하려면 저장소를 내려받아 사용하세요.</p>',
         "<pre>git clone " + REPO_URL + ".git\n"
         "cd hjj-A-1-2\n"
         "pip install -r requirements.txt\n"
