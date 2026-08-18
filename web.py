@@ -7,6 +7,10 @@ CLI와 웹이 같은 코드를 공유한다.
     python web.py             # .env 의 실제 API 키로 동작
     python web.py --mock      # 키 없이 가짜 응답으로 화면만 확인
     python web.py --port 9000
+
+공개 배포(--public)에서는 키 소유자의 쿼터를 보호하기 위해 두 가지가 달라진다.
+이미 만들어 둔 날짜는 API를 전혀 호출하지 않고 저장된 파일을 그대로 보여주고,
+새 날짜 생성은 하루 허용 횟수를 넘기면 거부한다.
 """
 
 import argparse
@@ -14,6 +18,7 @@ import contextlib
 import html
 import io
 import json
+import os
 import sys
 import threading
 import urllib.parse
@@ -22,15 +27,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from travel.config import MissingKeyError, format_setup_guide, load_keys
+from travel.limits import DailyLimiter
 from travel.render import markdown_to_html, render_page
 from travel.report import RESULTS_DIR, raw_path, report_path
 from travel_planner import parse_date, run
 
 MAX_BODY = 8192  # 폼 본문은 아주 작다. 그 이상은 받지 않는다.
+DEFAULT_DAILY_LIMIT = 20  # --public 에서 하루에 허용할 신규 생성 횟수
+REPO_URL = "https://github.com/01044402345o-beep/hjj-A-1-2"
 _RUN_LOCK = threading.Lock()  # run()은 결과 파일을 공유하므로 한 번에 하나만 돈다
 
 
-def form_page(date="", error="", notice=""):
+def form_page(date="", error="", notice="", public=False, remaining=None):
     parts = ['<h1 class="page">국내 여행 추천</h1>']
     parts.append(
         '<p class="lede">여행 날짜를 넣으면 추천 지역과 지역별 맛집을 모아 리포트를 만듭니다.</p>'
@@ -45,15 +53,25 @@ def form_page(date="", error="", notice=""):
     parts.append(
         '<input type="date" name="date" value="' + html.escape(date, quote=True) + '" required>'
     )
-    parts.append(
-        '<label class="check"><input type="checkbox" name="refresh" value="1">'
-        " 캐시 무시하고 새로 호출</label>"
-    )
+    if not public:
+        parts.append(
+            '<label class="check"><input type="checkbox" name="refresh" value="1">'
+            " 캐시 무시하고 새로 호출</label>"
+        )
     parts.append('<button type="submit">리포트 만들기</button>')
     parts.append("</form>")
     if error:
         parts.append('<p class="error">' + html.escape(error) + "</p>")
     parts.append("</section>")
+    if public:
+        parts.append(
+            '<section><h2 class="sec">공개 데모 안내</h2>'
+            '<p class="sub">이미 만들어 둔 날짜는 저장된 결과를 그대로 보여주며 API를 '
+            "호출하지 않습니다. 새 날짜는 하루 " + str(DEFAULT_DAILY_LIMIT) + "회까지 "
+            "생성할 수 있습니다"
+            + ("" if remaining is None else " (오늘 " + str(remaining) + "회 남음)")
+            + ".</p></section>"
+        )
     return render_page("국내 여행 추천", "".join(parts))
 
 
@@ -115,7 +133,7 @@ def read_errors(date, results_dir):
     return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
 
 
-def make_handler(use_mock, results_dir):
+def make_handler(use_mock, results_dir, public=False, limiter=None):
     keys_holder = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -134,7 +152,14 @@ def make_handler(use_mock, results_dir):
             if path != "/":
                 self._send(404, error_page("찾을 수 없는 주소", path + " 는 없는 경로입니다."))
                 return
-            self._send(200, form_page(notice=self._key_notice()))
+            self._send(
+                200,
+                form_page(
+                    notice=self._key_notice(),
+                    public=public,
+                    remaining=limiter.remaining() if limiter else None,
+                ),
+            )
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path
@@ -149,8 +174,27 @@ def make_handler(use_mock, results_dir):
             try:
                 date = parse_date(date_value)
             except argparse.ArgumentTypeError as exc:
-                self._send(400, form_page(date=date_value, error=str(exc)))
+                self._send(
+                    400,
+                    form_page(
+                        date=date_value,
+                        error=str(exc),
+                        public=public,
+                        remaining=limiter.remaining() if limiter else None,
+                    ),
+                )
                 return
+
+            # 공개 모드에서는 저장된 결과를 그대로 돌려주고 API를 호출하지 않는다.
+            if public:
+                refresh = False
+                stored = self._stored_result(date)
+                if stored:
+                    self._send(200, stored)
+                    return
+                if limiter and not limiter.consume():
+                    self._send(200, self._limit_page())
+                    return
 
             try:
                 keys = self._keys()
@@ -187,6 +231,36 @@ def make_handler(use_mock, results_dir):
                 result_page(date, log, markdown, raw_text, read_errors(date, results_dir)),
             )
 
+        def _stored_result(self, date):
+            """이미 저장된 리포트가 있으면 그 페이지를 만든다. 없으면 None.
+
+            API를 한 번도 호출하지 않는 경로다.
+            """
+            report_file = report_path(date, results_dir)
+            if not report_file.exists():
+                return None
+            markdown = report_file.read_text(encoding="utf-8")
+            raw_file = raw_path(date, results_dir)
+            raw_text = raw_file.read_text(encoding="utf-8") if raw_file.exists() else ""
+            log = "[저장된 결과] 이 날짜는 이미 생성되어 있어 API를 호출하지 않았습니다."
+            return result_page(
+                date, log, markdown, raw_text, read_errors(date, results_dir)
+            )
+
+        def _limit_page(self):
+            detail = "\n".join([
+                "공개 데모는 API 비용과 쿼터를 보호하기 위해 새 리포트 생성을 "
+                "하루 " + str(DEFAULT_DAILY_LIMIT) + "회로 제한합니다.",
+                "",
+                "이미 만들어 둔 날짜는 한도와 무관하게 언제든 열람할 수 있습니다.",
+                "직접 무제한으로 실행하시려면 저장소를 내려받아 실행하세요:",
+                "",
+                "    git clone " + REPO_URL + ".git",
+                "    pip install -r requirements.txt",
+                '    python travel_planner.py --date "2026-09-19"',
+            ])
+            return error_page("오늘의 생성 한도를 모두 사용했습니다", detail)
+
         def _read_form(self):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -218,30 +292,58 @@ def make_handler(use_mock, results_dir):
     return Handler
 
 
-def create_server(port=8000, use_mock=False, results_dir=RESULTS_DIR):
-    """127.0.0.1 에만 바인딩된 서버를 만든다. port=0 이면 임의 포트."""
+def create_server(
+    port=8000, use_mock=False, results_dir=RESULTS_DIR, host="127.0.0.1", public=False
+):
+    """서버를 만든다. port=0 이면 임의 포트.
+
+    host 기본값은 127.0.0.1 이라 로컬에서만 접근할 수 있다. 공개 배포에서만
+    호출자가 0.0.0.0 을 명시한다.
+    """
     if use_mock:
         from travel.mock_api import install
 
         install()
+    limiter = DailyLimiter(DEFAULT_DAILY_LIMIT) if public else None
     return ThreadingHTTPServer(
-        ("127.0.0.1", port), make_handler(use_mock, Path(results_dir))
+        (host, port), make_handler(use_mock, Path(results_dir), public, limiter)
     )
 
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="web.py", description="여행 추천 웹 UI를 띄웁니다.")
-    parser.add_argument("--port", type=int, default=8000, help="포트 (기본 8000)")
+    # 호스팅 서비스는 포트를 PORT 환경변수로 지정한다. 로컬에서는 8000을 쓴다.
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("PORT") or 8000),
+        help="포트 (기본 8000, PORT 환경변수가 있으면 그 값)",
+    )
     parser.add_argument("--mock", action="store_true", help="API 키 없이 가짜 응답으로 동작")
     parser.add_argument("--open", action="store_true", help="시작할 때 브라우저를 엽니다")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="바인딩 주소 (기본 127.0.0.1 = 로컬 전용. 배포 시에만 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--public",
+        action="store_true",
+        default=bool(os.environ.get("PUBLIC_DEMO")),
+        help="공개 배포 모드. 저장된 날짜는 API를 호출하지 않고, "
+        "신규 생성은 하루 " + str(DEFAULT_DAILY_LIMIT) + "회로 제한합니다.",
+    )
     return parser
 
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    httpd = create_server(args.port, args.mock, RESULTS_DIR)
-    url = "http://127.0.0.1:" + str(httpd.server_address[1]) + "/"
+    httpd = create_server(args.port, args.mock, RESULTS_DIR, args.host, args.public)
+    shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "") else args.host
+    url = "http://" + shown_host + ":" + str(httpd.server_address[1]) + "/"
     mode = "모의(mock)" if args.mock else "실제 API"
+    if args.public:
+        mode += " · 공개 데모(하루 " + str(DEFAULT_DAILY_LIMIT) + "회 제한)"
     print(mode + " 모드로 실행 중: " + url + "  (Ctrl+C 로 종료)")
     if args.open:
         webbrowser.open(url)

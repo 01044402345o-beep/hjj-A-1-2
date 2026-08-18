@@ -1,0 +1,20 @@
+# Render 배포 설정. API 키는 이 파일에 쓰지 않는다.
+# sync: false 인 항목은 Render 대시보드의 Environment 탭에서 직접 입력해야 하며,
+# 저장소에는 값이 남지 않는다.
+services:
+  - type: web
+    name: travel-planner
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    # 0.0.0.0 바인딩은 배포 환경에서만 쓴다. 로컬 기본값은 127.0.0.1 그대로다.
+    # --public 은 저장된 날짜의 API 재호출을 막고 신규 생성을 하루 20회로 제한한다.
+    startCommand: python web.py --host 0.0.0.0 --public
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: KAKAO_REST_API_KEY
+        sync: false
+      - key: PYTHON_VERSION
+        value: "3.12.7"

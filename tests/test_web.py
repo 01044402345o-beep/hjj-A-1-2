@@ -72,3 +72,87 @@ def test_report_writes_result_files(server, tmp_path):
     post(server + "/plan", {"date": "2026-09-19"})
     assert (tmp_path / "2026-09-19_travel_plan.md").exists()
     assert (tmp_path / "2026-09-19_raw.json").exists()
+
+
+# --- 공개 배포 모드 (--public) ---
+
+
+@pytest.fixture
+def public_server(tmp_path):
+    """공개 모드 서버. 결과는 tmp_path에만 쓴다."""
+    httpd = create_server(port=0, use_mock=True, results_dir=tmp_path, public=True)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", httpd
+    httpd.shutdown()
+    httpd.server_close()
+    thread.join(timeout=5)
+
+
+def test_public_form_hides_refresh_checkbox(public_server):
+    """캐시 무시 옵션은 API를 강제 호출하므로 공개 모드에서 노출하지 않는다."""
+    url, _ = public_server
+    status, body = get(url + "/")
+    assert status == 200
+    assert 'name="refresh"' not in body
+    assert "공개 데모 안내" in body
+
+
+def test_local_form_keeps_refresh_checkbox(server):
+    _, body = get(server + "/")
+    assert 'name="refresh"' in body
+
+
+def test_public_serves_stored_report_without_calling_api(public_server, tmp_path):
+    """이미 저장된 날짜는 API를 호출하지 않고 파일을 그대로 돌려준다."""
+    url, _ = public_server
+    (tmp_path / "2026-09-19_travel_plan.md").write_text(
+        "# 저장된 리포트\n\n본문", encoding="utf-8"
+    )
+    (tmp_path / "2026-09-19_raw.json").write_text(
+        '{"errors": []}', encoding="utf-8"
+    )
+
+    status, body = post(url + "/plan", {"date": "2026-09-19"})
+    assert status == 200
+    assert "저장된 리포트" in body
+    assert "API를 호출하지 않았습니다" in body
+    # 모의 API가 돌았다면 나왔을 문구가 없어야 한다
+    assert "QUOTA_ERROR" not in body
+
+
+def test_public_refuses_new_dates_past_daily_limit(tmp_path):
+    """한도를 넘긴 신규 생성은 거부하고 API를 호출하지 않는다."""
+    httpd = create_server(port=0, use_mock=True, results_dir=tmp_path, public=True)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        import web
+
+        # 한도를 1로 낮춰 두 번째 요청이 막히는지 본다
+        from travel.limits import DailyLimiter
+
+        limiter = DailyLimiter(1)
+        httpd.RequestHandlerClass = web.make_handler(True, tmp_path, True, limiter)
+
+        first = post(url + "/plan", {"date": "2026-09-19"})
+        second = post(url + "/plan", {"date": "2026-10-03"})
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+    assert first[0] == 200
+    assert "국내 여행 추천 리포트" in first[1]
+    assert second[0] == 200
+    assert "오늘의 생성 한도" in second[1]
+    assert not (tmp_path / "2026-10-03_travel_plan.md").exists()
+
+
+def test_create_server_binds_localhost_by_default(tmp_path):
+    httpd = create_server(port=0, use_mock=True, results_dir=tmp_path)
+    try:
+        assert httpd.server_address[0] == "127.0.0.1"
+    finally:
+        httpd.server_close()
