@@ -219,3 +219,10 @@ def test_cache_hit_rerun_preserves_original_generated_at(tmp_path):
 
     saved = load_raw("2026-03-15", tmp_path)
     assert saved["generated_at"] == "2020-01-01T00:00:00"
+
+
+def test_parser_accepts_single_dash_date_alias():
+    """과제 명세 본문은 -date 로 표기되어 있어 별칭도 받아들인다."""
+    parser = build_parser()
+    args = parser.parse_args(["-date", "2026-03-15"])
+    assert args.date == "2026-03-15"

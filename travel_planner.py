@@ -41,7 +41,9 @@ def build_parser():
         description="여행 날짜를 입력하면 국내 여행 추천 리포트를 생성합니다.",
     )
     parser.add_argument(
+        # 과제 명세 본문은 `-date`, 예시는 `--date`로 표기가 엇갈린다. 둘 다 받는다.
         "--date",
+        "-date",
         required=True,
         type=parse_date,
         metavar="YYYY-MM-DD",
