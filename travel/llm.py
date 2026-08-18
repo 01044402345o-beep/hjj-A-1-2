@@ -5,11 +5,13 @@ import re
 
 import requests
 
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.6-flash"
 GEMINI_URL = (
     f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
 )
-TIMEOUT = 15
+# 최신 Gemini flash 모델은 응답 전 내부 추론을 거쳐 40초 안팎이 걸리는 경우가 있다.
+# 15초로는 정상 응답까지 타임아웃으로 끊기므로 넉넉히 잡는다.
+TIMEOUT = 90
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
 

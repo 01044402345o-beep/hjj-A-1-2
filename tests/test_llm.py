@@ -6,6 +6,7 @@ import requests
 from travel.errors import ErrorCollector
 from travel.llm import (
     GEMINI_URL,
+    TIMEOUT,
     LLMError,
     build_recommend_prompt,
     call_gemini,
@@ -132,7 +133,7 @@ def test_call_gemini_success_extracts_text(mock_post):
     call_args = mock_post.call_args
     assert call_args.args[0] == GEMINI_URL
     assert call_args.kwargs["headers"]["x-goog-api-key"] == "TEST_KEY"
-    assert call_args.kwargs["timeout"] == 15
+    assert call_args.kwargs["timeout"] == TIMEOUT
     assert call_args.kwargs["json"] == {
         "contents": [{"parts": [{"text": "some prompt"}]}]
     }
